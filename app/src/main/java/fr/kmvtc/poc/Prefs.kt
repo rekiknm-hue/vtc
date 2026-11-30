@@ -35,10 +35,17 @@ object Prefs {
     fun lastFix(c: Context): Long = p(c).getLong("lastFix", 0L)
     fun setLastFix(c: Context, v: Long) = p(c).edit().putLong("lastFix", v).apply()
 
+    /** Bulle flottante activée (par défaut oui) et sa position à l'écran. */
+    fun bubble(c: Context): Boolean = p(c).getBoolean("bubble", true)
+    fun setBubble(c: Context, v: Boolean) = p(c).edit().putBoolean("bubble", v).apply()
+    fun bubbleX(c: Context): Int = p(c).getInt("bubbleX", 0)
+    fun bubbleY(c: Context): Int = p(c).getInt("bubbleY", 400)
+    fun setBubblePos(c: Context, x: Int, y: Int) = p(c).edit().putInt("bubbleX", x).putInt("bubbleY", y).apply()
+
     fun modeLabel(m: String): String = when (m) {
         "asg" -> "Assistance"
         "per" -> "Perso"
         "vtc" -> "VTC"
-        else -> "Auto"
+        else -> "Auto (VTC/Perso)"
     }
 }

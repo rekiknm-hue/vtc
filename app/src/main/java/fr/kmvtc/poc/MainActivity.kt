@@ -62,8 +62,8 @@ class MainActivity : Activity() {
         }
     }
 
-    override fun onResume() { super.onResume(); handler.post(refresher) }
-    override fun onPause() { handler.removeCallbacks(refresher); super.onPause() }
+    override fun onResume() { super.onResume(); Bubble.setAppVisible(this, true); handler.post(refresher) }
+    override fun onPause() { handler.removeCallbacks(refresher); Bubble.setAppVisible(this, false); super.onPause() }
 
     // ---------- Affichage ----------
 
@@ -95,7 +95,8 @@ class MainActivity : Activity() {
         val byMode = db.kmByMode(TrackingService.startOfToday())
         card {
             text("Aujourd'hui : ${km(byMode.values.sum())}", 22f, bold = true)
-            text("Auto ${km(byMode["auto"])} · Assistance ${km(byMode["asg"])} · Perso ${km(byMode["per"])}")
+            text("Auto (VTC/Perso) ${km(byMode["auto"])} · tri VTC/Perso à la clôture")
+            text("Assistance ${km(byMode["asg"])} · Perso ${km(byMode["per"])}")
         }
 
         // Boutons de mode + démarrer / arrêter
@@ -157,6 +158,12 @@ class MainActivity : Activity() {
             button(mark(has(Manifest.permission.BLUETOOTH_CONNECT)) + "Bluetooth (appareils à proximité)") {
                 requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 4)
             }
+        }
+        button(mark(Settings.canDrawOverlays(this)) + "Bulle flottante : autoriser l'affichage par-dessus les autres applis") {
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+        }
+        button("Bulle flottante : " + (if (Prefs.bubble(this)) "activée (toucher pour désactiver)" else "désactivée (toucher pour activer)")) {
+            Prefs.setBubble(this, !Prefs.bubble(this)); render()
         }
         val pm = getSystemService(PowerManager::class.java)
         button(mark(pm.isIgnoringBatteryOptimizations(packageName)) + "Batterie « Non restreinte »") { askBattery() }

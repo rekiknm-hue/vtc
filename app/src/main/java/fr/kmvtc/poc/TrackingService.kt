@@ -85,6 +85,7 @@ class TrackingService : Service(), LocationListener {
             Prefs.setHeartbeat(this@TrackingService, now)
             if (tripId >= 0 && now - lastMoveAt > IDLE_CLOSE_MS) closeTrip()
             updateNotification()
+            Bubble.refresh()
             handler.postDelayed(this, 60_000L)
         }
     }
@@ -133,6 +134,7 @@ class TrackingService : Service(), LocationListener {
             else -> begin(intent?.getStringExtra(EXTRA_VEHICLE))
         }
         updateNotification()
+        Bubble.refresh()
         return START_STICKY
     }
 
@@ -169,6 +171,7 @@ class TrackingService : Service(), LocationListener {
         lastMoveAt = now
         handler.removeCallbacks(tick)
         handler.post(tick)
+        Bubble.setService(this, true)
     }
 
     override fun onLocationChanged(l: Location) {
@@ -196,6 +199,7 @@ class TrackingService : Service(), LocationListener {
         db.addPoint(tripId, l)
         pendingMeters = 0f
         lastMoveAt = now
+        Bubble.refresh()
     }
 
     @Deprecated("Requis sur les anciennes versions d'Android")
@@ -221,11 +225,13 @@ class TrackingService : Service(), LocationListener {
         lastLoc = null
         Prefs.setTracking(this, false)
         Prefs.setMode(this, "auto")
+        Bubble.setService(this, false)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     override fun onDestroy() {
+        Bubble.setService(this, false)
         handler.removeCallbacks(tick)
         try { lm?.removeUpdates(this) } catch (_: Exception) {}
         super.onDestroy()

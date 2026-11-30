@@ -6,7 +6,8 @@ Ce n'est **pas** la V1 : pas de clôture, pas d'import Uber/Bolt, pas de calcul 
 ## Ce que fait la preuve de concept
 - Démarrage automatique quand le téléphone se connecte au Bluetooth de la voiture, arrêt 5 min après la déconnexion.
 - Bouton manuel Démarrer / Arrêter en secours (choix Auris ou autre véhicule, exclu des IK).
-- Notification permanente avec 3 modes : Auto (défaut), Assistance, Perso.
+- Notification permanente avec 3 modes : Auto (VTC/Perso, tri à la clôture en V1), Assistance, Perso.
+- Bulle flottante par-dessus Uber / Bolt / GPS : mode en cours + km du jour, un toucher pour changer de mode, glisser pour la déplacer. Contour vert = GPS OK, orange = pas de position depuis 2 min.
 - Découpage en trajets (fin de trajet après 5 min à l'arrêt ou à chaque changement de mode).
 - Liste des trajets du jour, changement de mode d'un trajet par un toucher (le mode d'origine est gardé).
 - Journal des coupures par Android, trous GPS, GPS désactivé : c'est ce qu'on teste.
@@ -25,8 +26,9 @@ Ce n'est **pas** la V1 : pas de clôture, pas d'import Uber/Bolt, pas de calcul 
 3. Notifications → Autoriser.
 4. Bluetooth (appareils à proximité) → Autoriser.
 5. Voiture Bluetooth → choisir la voiture dans la liste (elle doit être appairée avant).
-6. Batterie « Non restreinte » → Autoriser.
-7. Samsung / Xiaomi / Huawei : en plus, dans les réglages du téléphone, mettre l'appli en « Jamais en veille » / « Sans restriction ». Voir https://dontkillmyapp.com.
+6. Bulle flottante → autoriser « Afficher par-dessus les autres applis » pour Km VTC.
+7. Batterie « Non restreinte » → Autoriser.
+8. Samsung / Xiaomi / Huawei : en plus, dans les réglages du téléphone, mettre l'appli en « Jamais en veille » / « Sans restriction ». Voir https://dontkillmyapp.com.
 
 ## Plan de test (5 jours de conduite)
 | Test | Comment | Réussi si |
@@ -36,6 +38,7 @@ Ce n'est **pas** la V1 : pas de clôture, pas d'import Uber/Bolt, pas de calcul 
 | Journée complète | Une vraie journée VTC (13 h → minuit) | Aucune ligne « coupé par Android » dans le Journal |
 | Km justes | Noter le compteur le matin et le soir | Écart appli / compteur < 3 % |
 | Modes | Passer en Assistance puis Perso depuis la notification | Les trajets ont le bon mode |
+| Bulle | Quitter l'appli pendant le suivi, ouvrir Uber | Bulle visible, changement de mode en 1 toucher |
 | Batterie | Regarder la conso de l'appli le soir | < 10 % de la batterie sur la journée |
 
 Envoyer en fin de test : capture du Journal, export CSV, relevés du compteur, modèle du téléphone.
