@@ -258,7 +258,7 @@ class TrackingService : Service(), LocationListener {
         }
         val b = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat)
-            .setContentTitle("Km VTC · suivi actif")
+            .setContentTitle("Tracker · suivi actif")
             .setContentText("Mode ${Prefs.modeLabel(mode)} · ${"%.1f".format(kmToday())} km aujourd'hui")
             .setOngoing(true)
             .setContentIntent(open)

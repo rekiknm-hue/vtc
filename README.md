@@ -1,4 +1,4 @@
-# Km VTC · preuve de concept (phase 3)
+# Tracker · preuve de concept (phase 3)
 
 Appli Android de test. Objectif : vérifier sur un vrai téléphone que le suivi GPS tient une journée de VTC.
 Ce n'est **pas** la V1 : pas de clôture, pas d'import Uber/Bolt, pas de calcul d'IK.
@@ -26,7 +26,7 @@ Ce n'est **pas** la V1 : pas de clôture, pas d'import Uber/Bolt, pas de calcul 
 3. Notifications → Autoriser.
 4. Bluetooth (appareils à proximité) → Autoriser.
 5. Voiture Bluetooth → choisir la voiture dans la liste (elle doit être appairée avant).
-6. Bulle flottante → autoriser « Afficher par-dessus les autres applis » pour Km VTC.
+6. Bulle flottante → autoriser « Afficher par-dessus les autres applis » pour Tracker.
 7. Batterie « Non restreinte » → Autoriser.
 8. Samsung / Xiaomi / Huawei : en plus, dans les réglages du téléphone, mettre l'appli en « Jamais en veille » / « Sans restriction ». Voir https://dontkillmyapp.com.
 

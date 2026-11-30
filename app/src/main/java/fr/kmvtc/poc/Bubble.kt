@@ -35,7 +35,7 @@ import kotlin.math.hypot
  * - Pendant le glissement, une croix discrète apparaît en bas ; près d'elle la bulle est aimantée,
  *   lâchée dessus elle se ferme (elle revient au prochain démarrage du suivi).
  * - Appui long : menu rapide des modes.
- * Cachée quand l'appli Km VTC est à l'écran.
+ * Cachée quand l'appli Tracker est à l'écran.
  */
 object Bubble {
     private var app: Context? = null

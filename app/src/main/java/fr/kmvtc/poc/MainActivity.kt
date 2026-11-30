@@ -73,7 +73,7 @@ class MainActivity : Activity() {
         val now = System.currentTimeMillis()
         val tracking = Prefs.tracking(this)
 
-        title("Km VTC · test")
+        title("Tracker · version test")
 
         // État du suivi (voyant santé)
         val fix = Prefs.lastFix(this)
