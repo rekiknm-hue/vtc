@@ -7,7 +7,7 @@ Ce n'est **pas** la V1 : pas de clôture, pas d'import Uber/Bolt, pas de calcul 
 - Démarrage automatique quand le téléphone se connecte au Bluetooth de la voiture, arrêt 5 min après la déconnexion.
 - Bouton manuel Démarrer / Arrêter en secours (choix Auris ou autre véhicule, exclu des IK).
 - Notification permanente avec 3 modes : Auto (VTC/Perso, tri à la clôture en V1), Assistance, Perso.
-- Bulle flottante par-dessus Uber / Bolt / GPS : mode en cours + km du jour, un toucher pour changer de mode, glisser pour la déplacer. Contour vert = GPS OK, orange = pas de position depuis 2 min.
+- Bulle flottante par-dessus Uber / Bolt / GPS : mode en cours + km du jour. Comme la bulle Uber : un toucher ouvre l'appli, glisser pour la déplacer (elle se colle au bord), glisser sur la croix en bas pour la fermer (elle revient au prochain démarrage du suivi). Appui long : menu rapide des modes. Contour vert = GPS OK, orange = pas de position depuis 2 min.
 - Découpage en trajets (fin de trajet après 5 min à l'arrêt ou à chaque changement de mode).
 - Liste des trajets du jour, changement de mode d'un trajet par un toucher (le mode d'origine est gardé).
 - Journal des coupures par Android, trous GPS, GPS désactivé : c'est ce qu'on teste.
@@ -38,7 +38,7 @@ Ce n'est **pas** la V1 : pas de clôture, pas d'import Uber/Bolt, pas de calcul 
 | Journée complète | Une vraie journée VTC (13 h → minuit) | Aucune ligne « coupé par Android » dans le Journal |
 | Km justes | Noter le compteur le matin et le soir | Écart appli / compteur < 3 % |
 | Modes | Passer en Assistance puis Perso depuis la notification | Les trajets ont le bon mode |
-| Bulle | Quitter l'appli pendant le suivi, ouvrir Uber | Bulle visible, changement de mode en 1 toucher |
+| Bulle | Quitter l'appli pendant le suivi, ouvrir Uber | Bulle visible ; toucher = ouvre l'appli ; croix en bas = ferme ; appui long = modes |
 | Batterie | Regarder la conso de l'appli le soir | < 10 % de la batterie sur la journée |
 
 Envoyer en fin de test : capture du Journal, export CSV, relevés du compteur, modèle du téléphone.
