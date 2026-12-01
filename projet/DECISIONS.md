@@ -16,3 +16,9 @@
 - Un seul téléphone (Uber, Bolt et traceur) ou deux ? Conditionne la bulle flottante.
 - Puissance fiscale (CV) de l'Auris : carte grise, case P.6.
 - Validation par un comptable : trajets domicile, règle du retour base à 1 h, montant annuel d'IK.
+
+## Décisions du 01/12/2026
+| Date | Décision | Par |
+|---|---|---|
+| 01/12/2026 | Pas de validation par un comptable : les règles de calcul (trajets domicile, retour base à 1 h, km de pause en Perso) sont validées par Naïm et son frère. Risque accepté : contestation en contrôle, couvert par une note de méthode jointe au PDF. | Naïm |
+| 01/12/2026 | Archivage : dossier mensuel (PDF IK, CSV, traces GPS compressées, photo compteur) envoyé automatiquement sur le Google Drive du frère à chaque clôture ; 3 derniers mois gardés sur le téléphone ; conservation ≥ 4 ans ; sauvegarde quotidienne légère sur le même Drive. Proposé, à confirmer en spécification. | Claude, accord de principe de Naïm |
