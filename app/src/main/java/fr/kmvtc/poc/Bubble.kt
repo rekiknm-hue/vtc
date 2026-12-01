@@ -74,11 +74,20 @@ object Bubble {
         serviceOn = on; sync()
     }
 
+    /** Appli fermée depuis l'écran des applis récentes : la bulle doit rester, on la remet. */
+    fun taskRemoved(c: Context) {
+        app = c.applicationContext; appVisible = false
+        main.postDelayed({ remove(animated = false); sync() }, 400)
+    }
+
     fun setAppVisible(c: Context, v: Boolean) { app = c.applicationContext; appVisible = v; sync() }
 
     fun sync() {
         val c = app ?: return
         val want = serviceOn && !dismissed && !appVisible && canShow(c) && Prefs.tracking(c)
+        // La fenêtre a pu être retirée par Android (appli fermée depuis les récentes) : on la recrée.
+        val w = win
+        if (w != null && !w.isAttachedToWindow) { win = null; bp = null; circle = null; badge = null; dot = null }
         if (want && win == null) add(c)
         if (!want && win != null) remove(animated = false)
         refresh()

@@ -85,7 +85,7 @@ class TrackingService : Service(), LocationListener {
             Prefs.setHeartbeat(this@TrackingService, now)
             if (tripId >= 0 && now - lastMoveAt > IDLE_CLOSE_MS) closeTrip()
             updateNotification()
-            Bubble.refresh()
+            Bubble.sync() // recrée la bulle si Android l'a retirée
             handler.postDelayed(this, 60_000L)
         }
     }
@@ -228,6 +228,14 @@ class TrackingService : Service(), LocationListener {
         Bubble.setService(this, false)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        if (Prefs.tracking(this)) {
+            Db.get(this).event("appli", "Appli fermée depuis les récentes, suivi maintenu")
+            Bubble.taskRemoved(this)
+        }
     }
 
     override fun onDestroy() {

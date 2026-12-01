@@ -63,6 +63,7 @@ class MainActivity : Activity() {
     }
 
     override fun onResume() { super.onResume(); Bubble.setAppVisible(this, true); handler.post(refresher) }
+    override fun onDestroy() { Bubble.setAppVisible(this, false); super.onDestroy() }
     override fun onPause() { handler.removeCallbacks(refresher); Bubble.setAppVisible(this, false); super.onPause() }
 
     // ---------- Affichage ----------
