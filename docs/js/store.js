@@ -154,11 +154,16 @@ export async function ouvrirChauffeur(lien, code) {
 
 // ---------- Chauffeurs (superviseur) ----------
 
+/** Code d'accès à 6 chiffres (les anciens codes à 4 chiffres restent valables). */
+function nouveauCode() {
+  return String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0');
+}
+
 export const chauffeurs = {
   liste: () => session.chauffeurs,
   async creer(nom) {
     const r = reglages();
-    const lien = secret(), code = String(crypto.getRandomValues(new Uint16Array(1))[0] % 10000).padStart(4, '0');
+    const lien = secret(), code = nouveauCode();
     const fiche = { owner: session.uid, nom: nom.trim(), actif: true, creeLe: new Date().toISOString(), centre: r.centre, rayonPeriph: r.rayonPeriph, frere: r.frere };
     await fb.setDoc(fb.doc(fb.db, 'chauffeurs', `${lien}-${code}`), fiche);
     await chargerChauffeurs();
@@ -188,6 +193,24 @@ export const chauffeurs = {
   async restaurer(acces) {
     await fb.setDoc(fb.doc(fb.db, 'chauffeurs', acces), { supprime: false, actif: true }, { merge: true });
     await chargerChauffeurs();
+  },
+  /**
+   * Nouveau lien et nouveau code : la fiche et toutes ses courses passent sous le nouvel accès
+   * (copiées d'abord, puis retirées de l'ancien), l'ancien lien ne marche plus. Rien n'est perdu.
+   */
+  async regenerer(acces) {
+    const ancienne = await fb.getDoc(fb.doc(fb.db, 'chauffeurs', acces));
+    if (!ancienne.exists()) throw new Error('fiche introuvable');
+    const nouvel = `${secret()}-${nouveauCode()}`;
+    await fb.setDoc(fb.doc(fb.db, 'chauffeurs', nouvel), { ...ancienne.data(), regenereLe: new Date().toISOString() });
+    const s = await fb.getDocs(fb.collection(fb.db, `chauffeurs/${acces}/courses`));
+    for (const d of s.docs) await fb.setDoc(fb.doc(fb.db, `chauffeurs/${nouvel}/courses`, d.id), d.data());
+    const verif = await fb.getDocs(fb.collection(fb.db, `chauffeurs/${nouvel}/courses`));
+    if (verif.size < s.size) throw new Error('copie des courses incomplète : ancien lien conservé');
+    for (const d of s.docs) await fb.deleteDoc(fb.doc(fb.db, `chauffeurs/${acces}/courses`, d.id));
+    await fb.deleteDoc(fb.doc(fb.db, 'chauffeurs', acces));
+    await chargerChauffeurs();
+    return nouvel;
   },
   lienDe(acces) {
     const [lien, code] = acces.split('-');

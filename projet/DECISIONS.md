@@ -46,3 +46,6 @@
 - Attestation du PDF IK : « Fait à » = ville du domicile du superviseur, « Le » = date de génération, signature dessinée au doigt dans la fiche superviseur (reglages.releve.signature, PNG 600×200).
 - Adresses (départ, arrivée, domicile, centre) : propositions pendant la frappe (BAN via IGN) ; « ✓ Adresse reconnue » au choix ; alerte avant enregistrement si une adresse est reconnue avec peu de certitude (non bloquant, pour garder les adresses lues sur les captures).
 - Adresse hors liste (introuvable ou reconnue avec peu de certitude) : pas de km théoriques ; km de course (et aller/retour pour le superviseur) saisis à la main + case « Je confirme ces km » ; course enregistrée confirmée, tracée dans l’historique ; frais d’approche à saisir par le superviseur.
+- Accès chauffeurs : lien + code (6 chiffres pour les nouveaux, anciens codes 4 chiffres valables), « Régénérer le lien » (fiche + courses déplacées vers le nouvel accès, ancien lien coupé). Pas de comptes à mot de passe.
+- Fiche chauffeur : e-mail + téléphone. Récap mensuel PDF par chauffeur partagé via le menu du téléphone (WhatsApp, e-mail), envoi manuel gratuit.
+- Montants chauffeurs affichés comme estimations (≈, mention « susceptible d’être revue ») dans l’appli et le récap.

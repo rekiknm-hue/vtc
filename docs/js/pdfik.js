@@ -187,3 +187,95 @@ export async function pdfReleve(d) {
   }
   return doc.output('blob');
 }
+
+/**
+ * Récap mensuel d'un chauffeur (montants dus, HT).
+ * d = { mois, edite, emetteur: { nom, societe, siret }, chauffeur: { nom, societe, siret, immat },
+ *       lignes: [{ date, heure, ref, trajet, detail, creneau, km, approche, montant, annulee }], totaux: { nb, km, montant }, tarifs }
+ */
+export async function pdfRecapChauffeur(d) {
+  const { jsPDF } = await import('../vendor/jspdf.js');
+  const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'landscape' });
+  const G = 12, D = 285, L = D - G, BAS = 192;
+  const couleur = (c) => doc.setTextColor(...c);
+  const fond = (c) => doc.setFillColor(...c);
+  const trait = (c) => doc.setDrawColor(...c);
+  const police = (style, taille) => { doc.setFont('helvetica', style); doc.setFontSize(taille); };
+  const texte = (s, x, yy, o) => doc.text(t(s), x, yy, o);
+  const fr14 = (s) => String(s || '').replace(/^(\d{3})(\d{3})(\d{3})(\d{5})$/, '$1 $2 $3 $4');
+
+  fond(C.marine); doc.rect(0, 0, 297, 26, 'F');
+  couleur([255, 255, 255]); police('bold', 15); texte('RÉCAPITULATIF MENSUEL DES COURSES', G, 12);
+  police('normal', 10); texte(`${d.chauffeur.nom} · ${d.mois}`, G, 20);
+  police('normal', 9); texte(`Montants HT estimés · édité le ${d.edite}`, D, 12, { align: 'right' });
+  let y = 34;
+
+  const boite = (x, w, titre, paires) => {
+    trait(C.ligne); doc.setLineWidth(0.3); doc.roundedRect(x, y, w, 24, 2, 2, 'S');
+    police('bold', 8); couleur(C.marine); texte(titre.toUpperCase(), x + 4, y + 6);
+    let yy = y + 11.5;
+    for (const [k, v] of paires) {
+      police('normal', 8.5); couleur(C.gris); texte(k, x + 4, yy);
+      police(v ? 'bold' : 'italic', 9); couleur(v ? C.encre : C.orange); texte(v || 'à compléter', x + 32, yy);
+      yy += 5;
+    }
+  };
+  const w3 = (L - 8) / 3;
+  boite(G, w3, 'Donneur d\'ordre', [['Nom', d.emetteur.nom], ['Société', d.emetteur.societe], ['SIRET', fr14(d.emetteur.siret)]]);
+  boite(G + w3 + 4, w3, 'Chauffeur', [['Nom', d.chauffeur.nom], ['Société', d.chauffeur.societe], ['SIRET', fr14(d.chauffeur.siret)]]);
+  const x3 = G + 2 * (w3 + 4);
+  fond(C.marine); doc.roundedRect(x3, y, w3, 24, 2, 2, 'F');
+  police('normal', 8.5); couleur([255, 255, 255]); texte('Montant estimé pour le mois (HT)', x3 + 4, y + 7);
+  police('bold', 18); texte(d.totaux.montant, x3 + 4, y + 17);
+  police('normal', 8.5); texte(`${d.totaux.nb} course${d.totaux.nb > 1 ? 's' : ''} · ${d.totaux.km}`, D - 4, y + 17, { align: 'right' });
+  y += 32;
+
+  const cols = [
+    { x: G + 1.5, l: 'Date' }, { x: G + 21, l: 'Heure' }, { x: G + 34, l: 'N° dossier' }, { x: G + 62, l: 'Trajet' },
+    { x: G + 140, l: 'Statut' }, { x: G + 172, l: 'Créneau' },
+    { x: D - 52, l: 'Km', a: 'right' }, { x: D - 28, l: 'Approche', a: 'right' }, { x: D - 1.5, l: 'Montant estimé', a: 'right' },
+  ];
+  const enTete = () => {
+    fond(C.marine); doc.rect(G, y - 4, L, 6.5, 'F');
+    police('bold', 8); couleur([255, 255, 255]);
+    cols.forEach((c) => texte(c.l, c.x, y, { align: c.a || 'left' }));
+    y += 6.5;
+  };
+  enTete();
+  d.lignes.forEach((l, i) => {
+    police('normal', 8.5);
+    const trajet = doc.splitTextToSize(t(l.trajet), 76);
+    const h = Math.max(trajet.length, 1) * 3.8 + 2.4;
+    if (y + h > BAS) { doc.addPage(); y = 16; enTete(); }
+    if (i % 2) { fond(C.zebre); doc.rect(G, y - 3.8, L, h, 'F'); }
+    couleur(l.annulee ? C.gris : C.encre); police('normal', 8.5);
+    texte(l.date, cols[0].x, y); texte(l.heure, cols[1].x, y); texte(l.ref, cols[2].x, y); doc.text(trajet, cols[3].x, y);
+    texte(l.detail, cols[4].x, y); texte(l.creneau, cols[5].x, y);
+    texte(l.km, cols[6].x, y, { align: 'right' }); texte(l.approche, cols[7].x, y, { align: 'right' });
+    police('bold', 8.5); texte(l.montant, cols[8].x, y, { align: 'right' });
+    y += h;
+  });
+  if (y + 8 > BAS) { doc.addPage(); y = 16; }
+  fond(C.bleuClair); doc.rect(G, y - 3.8, L, 6.2, 'F');
+  police('bold', 9.5); couleur(C.marine);
+  texte(`Total : ${d.totaux.nb} course${d.totaux.nb > 1 ? 's' : ''}`, G + 2, y + 0.4);
+  texte(d.totaux.km, cols[6].x, y + 0.4, { align: 'right' }); texte(d.totaux.montant, cols[8].x, y + 0.4, { align: 'right' });
+  y += 10;
+  police('normal', 7.5); couleur(C.gris);
+  police('bold', 8.5); couleur(C.orange);
+  texte("Montants indicatifs : il s'agit d'une estimation, susceptible d'être revue (frais d'approche, km confirmés, vérification du donneur d'ordre).", G, y); y += 5;
+  police('normal', 7.5); couleur(C.gris);
+  const n = doc.splitTextToSize(t(`${d.tarifs} Les courses annulées ne sont pas comptées. Km de course arrondis au km le plus proche.`), L);
+  if (y + n.length * 3.4 > BAS) { doc.addPage(); y = 16; }
+  doc.text(n, G, y);
+
+  const nb = doc.getNumberOfPages();
+  for (let i = 1; i <= nb; i++) {
+    doc.setPage(i);
+    trait(C.ligne); doc.setLineWidth(0.2); doc.line(G, 200, D, 200);
+    police('normal', 7); couleur(C.gris);
+    texte(`Récap · ${d.chauffeur.nom} · ${d.mois}`, G, 204);
+    texte(`Page ${i} / ${nb}`, D, 204, { align: 'right' });
+  }
+  return doc.output('blob');
+}

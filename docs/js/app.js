@@ -28,7 +28,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
-const VERSION = '3.2';
+const VERSION = '3.4';
 const SEUIL = 90; // px de glissement pour supprimer
 // Glisser une course : la supprime ; dans la liste des supprimées, la restaure.
 function activerGlissement(liste, restaurer = false) {
@@ -170,12 +170,12 @@ async function ecranCourses() {
   if (aConfirmer) html += `<div class="alerte">${aConfirmer} course${aConfirmer > 1 ? 's' : ''} à confirmer (km de course réels ou DPR).</div>`;
   const totalDu = Object.values(parChauffeur).reduce((t, x) => t + x.montant, 0);
   html += `<div class="card"><div class="row"><div>${estChauffeur()
-    ? `<div class="xs">Montant dû ce mois (HT)</div><div class="big">${eur(Math.round(totalDu * 100) / 100)}</div>`
+    ? `<div class="xs">Montant estimé ce mois (HT)</div><div class="big">≈ ${eur(Math.round(totalDu * 100) / 100)}</div>`
     : `<div class="xs">Km IK du mois (${esc(reg.frere)})</div><div class="big">${km(Math.round(kmIkMois * 10) / 10)}</div>`}</div>
     <div style="text-align:right"><div class="xs">Courses</div><div class="big">${mois.filter((c) => c.statut !== 'annulee').length}</div></div></div>`;
   const noms = Object.keys(parChauffeur);
   if (noms.length && !estChauffeur()) {
-    html += `<div style="margin-top:8px">` + noms.map((n) => `<div class="kv"><span>${esc(n)} · ${parChauffeur[n].nb} course${parChauffeur[n].nb > 1 ? 's' : ''}</span><span>${eur(Math.round(parChauffeur[n].montant * 100) / 100)} HT</span></div>`).join('') + `</div>`;
+    html += `<div style="margin-top:8px">` + noms.map((n) => `<div class="kv"><span>${esc(n)} · ${parChauffeur[n].nb} course${parChauffeur[n].nb > 1 ? 's' : ''}</span><span>≈ ${eur(Math.round(parChauffeur[n].montant * 100) / 100)} HT</span></div>`).join('') + `<div class="xs" style="margin-top:6px">Montants des chauffeurs : estimations, susceptibles d'être revues.</div></div>`;
   }
   html += `</div>`;
 
@@ -197,7 +197,7 @@ async function ecranCourses() {
         <div class="h">${esc(c.heure || '--:--')}</div>
         <div class="grow"><div class="tr">${esc(ville(c.depart))} → ${esc(ville(c.arrivee))}</div>
           <div class="xs">${esc(c.chauffeur || reg.frere)} · ${esc(c.ref || 'sans n°')} ${pill}</div></div>
-        <div class="right"><div class="amt">${eur(d.montant)}</div><div class="xs">${km(d.kmCourseRetenus)}</div></div>
+        <div class="right"><div class="amt">≈ ${eur(d.montant)}</div><div class="xs">${km(d.kmCourseRetenus)}</div></div>
       </button>`;
     }
   }
@@ -339,7 +339,8 @@ function resultatHtml(c, reg) {
     ${c.kmIndicatif ? `<div class="kv"><span>Km indiqués par l'assisteur</span><span>${km(c.kmIndicatif)}</span></div>` : ''}
     <div class="kv"><span>Créneau</span><span><span class="pill p-${d.creneau}">${d.creneau}</span></span></div>
     <div class="kv"><span>Frais d'approche ${c.dansPeriph ? '(dans le périph)' : `(${km(c.kmCentre)} du centre)`}</span><span>${eur(d.approche)}${d.approcheNote ? ` <span class="xs">${esc(d.approcheNote)}</span>` : ''}</span></div>
-    <div class="kv"><span>Montant dû au chauffeur (HT)</span><span class="amt">${eur(d.montant)}</span></div>
+    <div class="kv"><span>Montant estimé pour le chauffeur (HT)</span><span class="amt">≈ ${eur(d.montant)}</span></div>
+    <div class="xs" style="margin-top:2px">Estimation, susceptible d'être revue (frais d'approche, km confirmés, vérification du superviseur).</div>
     <div class="xs" style="margin:2px 0 8px">${esc(d.montantDetail)}</div>
     ${estFrere ? `
     <div class="kv"><span>Domicile → prise en charge</span><span>${km(c.kmAller)}</span></div>
@@ -799,10 +800,10 @@ function ecranCompte() {
 
 // ---------- Exports ----------
 
-async function partager(nom, contenu, type) {
+async function partager(nom, contenu, type, texte) {
   const fichier = new File([contenu], nom, { type });
   if (navigator.canShare && navigator.canShare({ files: [fichier] })) {
-    try { await navigator.share({ files: [fichier], title: nom }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    try { await navigator.share({ files: [fichier], title: nom, ...(texte ? { text: texte } : {}) }); return; } catch (e) { if (e.name === 'AbortError') return; }
   }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(fichier); a.download = nom;
@@ -901,8 +902,9 @@ function ecranFicheChauffeur() {
     <div class="card"><h2>Identité</h2>
       <div class="g2"><label class="f"><span>Prénom</span><input id="fPrenom" value="${esc(ch.prenom ?? ch.nom)}" autocapitalize="words"></label>
       <label class="f"><span>Nom</span><input id="fNom" value="${esc(ch.nomFamille ?? '')}" autocapitalize="characters"></label></div>
-      <label class="f"><span>Téléphone</span><input id="fTel" type="tel" value="${esc(ch.telephone ?? '')}"></label>
-      <div class="xs">Nom affiché dans l'appli : prénom + nom.</div></div>
+      <div class="g2"><label class="f"><span>Téléphone</span><input id="fTel" type="tel" value="${esc(ch.telephone ?? '')}"></label>
+      <label class="f"><span>E-mail</span><input id="fMail" type="email" value="${esc(ch.email ?? '')}" autocapitalize="off"></label></div>
+      <div class="xs">Nom affiché dans l'appli : prénom + nom. Téléphone et e-mail servent à lui envoyer son lien et son récap.</div></div>
     <div class="card"><h2>Véhicule</h2>
       <div class="g2"><label class="f"><span>Immatriculation</span><input id="fImmat" value="${esc(v.immat ?? '')}" autocapitalize="characters" placeholder="AB-123-CD"></label>
       <label class="f"><span>Puissance (CV)</span><input id="fCv" inputmode="numeric" value="${esc(v.cv ?? '')}"></label></div>
@@ -915,7 +917,26 @@ function ecranFicheChauffeur() {
       <label class="f"><span>Nom de la société</span><input id="fSociete" value="${esc(so.nom ?? '')}"></label>
       <label class="f"><span>Adresse de la société</span><input id="fAdrSoc" value="${esc(so.adresse ?? '')}"></label></div>
     <div id="msg"></div>
-    <button class="btn" id="enregFiche">Enregistrer la fiche</button>`;
+    <button class="btn" id="enregFiche">Enregistrer la fiche</button>
+    <div class="card" style="margin-top:16px"><h2>Récap du mois</h2>
+      <div class="xs" style="margin:-2px 0 10px">PDF de ses courses et du montant dû, à envoyer par WhatsApp ou e-mail.</div>
+      <label class="f"><span>Mois</span><input type="month" id="recapMois" value="${esc(etat.mois)}"></label>
+      <button class="btn sec" id="envRecap">Envoyer le récap</button></div>
+    <div class="card"><h2>Accès</h2>
+      <div class="xs" style="margin:-2px 0 10px">En cas de doute (lien transféré, téléphone perdu) : un nouveau lien et un nouveau code. L'ancien lien ne marchera plus ; ses courses sont gardées.</div>
+      <button class="btn sec" id="envLien">Envoyer le lien et le code</button>
+      <button class="btn warn" id="regen">Régénérer le lien</button></div>`;
+  $('#envLien').onclick = () => envoyerLien(ch.acces);
+  $('#regen').onclick = async () => {
+    if (!confirm(`Créer un nouveau lien et un nouveau code pour ${ch.nom} ?\n\nL'ancien lien ne marchera plus. Ses courses sont gardées. Pense à lui envoyer le nouveau lien.`)) return;
+    const b = $('#regen'); b.disabled = true; b.textContent = 'Régénération…';
+    try {
+      const nouvel = await gestionChauffeurs.regenerer(ch.acces);
+      toast('Nouveau lien créé. Envoie-le au chauffeur.');
+      aller('ficheChauffeur', { acces: nouvel });
+    } catch (e) { toast('Régénération impossible : ' + e.message); b.disabled = false; b.textContent = 'Régénérer le lien'; }
+  };
+  $('#envRecap').onclick = () => envoyerRecap(ch, $('#recapMois').value).catch((e) => toast('Récap impossible : ' + e.message));
 
   let derniere = verif || null;
   brancherRechercheSociete('f', { societe: $('#fSociete'), adresse: $('#fAdrSoc'), res: $('#resSiret') }, (v) => { derniere = v; });
@@ -929,7 +950,7 @@ function ecranFicheChauffeur() {
     const siret = chiffresSiret($('#fSiret').value);
     if (siret && !siretValide(siret)) return toast('SIRET invalide.');
     const champs = {
-      nom, prenom, nomFamille, telephone: $('#fTel').value.trim(),
+      nom, prenom, nomFamille, telephone: $('#fTel').value.trim(), email: $('#fMail').value.trim(),
       vehicule: { immat: im.texte, modele: $('#fModele').value.trim(), cv: $('#fCv').value.trim(), energie: $('#fEnergie').value },
       societe: { nom: $('#fSociete').value.trim(), siret, adresse: $('#fAdrSoc').value.trim() },
       siretVerifie: !!(derniere && derniere.trouve && derniere.siret === siret && derniere.actif),
@@ -984,6 +1005,43 @@ function brancherRechercheSociete(prefixe, champs, surChoix) {
   };
   loupe.onclick = chercher;
   siret.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); chercher(); } });
+}
+
+/** Récap mensuel d'un chauffeur : PDF de ses courses et du montant dû, partagé (WhatsApp, e-mail…). */
+async function envoyerRecap(ch, aaaamm) {
+  if (!/^\d{4}-\d{2}$/.test(aaaamm || '')) return toast('Choisis le mois.');
+  const reg = reglages();
+  const rv = { nom: '', societe: '', siret: '', ...(reg.releve || {}) };
+  const toutes = await courses.tout();
+  const lst = toutes.filter((c) => !c._frere && c.chauffeur === ch.nom && !c.supprimee && (c.date || '').startsWith(aaaamm))
+    .sort((a, b) => (a.date + a.heure).localeCompare(b.date + b.heure));
+  if (!lst.length) return toast(`Aucune course de ${ch.nom} sur ce mois.`);
+  const [a, m] = aaaamm.split('-').map(Number);
+  const libMois = new Date(a, m - 1, 1).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+  let totKm = 0, totMontant = 0, nb = 0;
+  const lignes = lst.map((c) => {
+    const d = deriver(c, reg);
+    const annulee = c.statut === 'annulee';
+    if (!annulee) { nb++; totKm += d.kmCourseRetenus; totMontant += d.montant; }
+    return {
+      date: new Date(c.date + 'T12:00').toLocaleDateString('fr-FR'), heure: c.heure || '', ref: c.ref || '',
+      trajet: `${ville(c.depart)} > ${ville(c.arrivee)}`,
+      detail: annulee ? 'Annulée' : c.dpr ? 'DPR (client absent)' : c.statut === 'confirmee' ? 'Confirmée' : 'À confirmer',
+      creneau: d.creneau, km: c.dpr || annulee ? '—' : km(d.kmCourseRetenus), approche: c.dpr || annulee ? '—' : eur(d.approche ?? 0),
+      montant: annulee ? '—' : eur(d.montant), annulee,
+    };
+  });
+  const so = ch.societe || {};
+  const { pdfRecapChauffeur } = await import('./pdfik.js');
+  const blob = await pdfRecapChauffeur({
+    mois: libMois, edite: new Date().toLocaleDateString('fr-FR'),
+    emetteur: { nom: rv.nom, societe: rv.societe, siret: rv.siret },
+    chauffeur: { nom: ch.nom, societe: so.nom || '', siret: so.siret || '', immat: (ch.vehicule || {}).immat || '' },
+    lignes, totaux: { nb, km: km(totKm), montant: eur(Math.round(totMontant * 100) / 100) },
+    tarifs: 'Tarifs HT : jour (7 h-20 h) 1,55 €/km, minimum 18,18 € ; nuit 2,16 €/km, minimum 27,27 € ; frais d\'approche selon la distance au centre de Nantes ; DPR = minimum du créneau.',
+  });
+  const texte = `Bonjour ${ch.prenom || ch.nom}, voici ton récap de ${libMois} : ${nb} course${nb > 1 ? 's' : ''}, environ ${eur(Math.round(totMontant * 100) / 100)} HT (estimation, susceptible d'être revue).`;
+  await partager(`recap-${ch.nom.replace(/\s+/g, '-').toLowerCase()}-${aaaamm}.pdf`, blob, 'application/pdf', texte);
 }
 
 function resultatSiret(r, siret) {
@@ -1202,16 +1260,16 @@ function ecranConnexion() {
 function ecranCode() {
   document.querySelector('.tabs').hidden = true;
   entete('Accès chauffeur');
-  vue.innerHTML = `<div class="card"><h2>Code à 4 chiffres</h2>
+  vue.innerHTML = `<div class="card"><h2>Code d'accès</h2>
     <div class="sm" style="margin-bottom:10px">Saisis le code reçu avec ton lien.</div>
-    <input id="code" inputmode="numeric" maxlength="4" autocomplete="one-time-code" style="font-size:28px;text-align:center;letter-spacing:.4em">
+    <input id="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" style="font-size:28px;text-align:center;letter-spacing:.3em">
     <div id="msg" style="margin-top:10px"></div>
     <button class="btn" id="go" style="margin-top:10px">Entrer</button></div>
     <button class="btn lien" id="sup">Je suis superviseur : aller à la connexion</button>`;
   $('#sup').onclick = () => { oublierLien(); rendre(); };
   $('#go').onclick = async () => {
     const code = $('#code').value.trim();
-    if (!/^\d{4}$/.test(code)) return toast('Le code fait 4 chiffres.');
+    if (!/^(\d{4}|\d{6})$/.test(code)) return toast('Le code fait 6 chiffres (4 pour les plus anciens).');
     try {
       await ouvrirChauffeur(session.lienEnAttente, code);
       document.querySelector('.tabs').hidden = false; etat.onglet = 'courses'; aller('courses');
