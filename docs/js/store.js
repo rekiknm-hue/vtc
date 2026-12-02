@@ -74,16 +74,20 @@ export async function demarrer() {
   if (!FIREBASE && !EMULATEUR) { session.role = 'local'; return session; }
   await chargerFirebase();
   const lien = new URLSearchParams(location.hash.slice(1)).get('c');
-  if (lien) localStorage.setItem('lienChauffeur', lien);
-  const user = await new Promise((ok) => { const off = fb.onAuthStateChanged(fb.auth, (u) => { off(); ok(u); }); });
-  const lienMemo = localStorage.getItem('lienChauffeur');
-  if (user && !user.isAnonymous) { await ouvrirSuperviseur(user); return session; }
-  if (lienMemo) {
-    const code = localStorage.getItem('codeChauffeur');
-    if (code) { try { await ouvrirChauffeur(lienMemo, code); return session; } catch { /* code à redemander */ } }
-    session.role = 'code';
-    return session;
+  if (lien) {
+    // Lien chauffeur : l'icône de l'écran d'accueil doit garder le lien (sinon iPhone ouvre la page sans lui)
+    document.querySelector('link[rel=manifest]')?.remove();
   }
+  const user = await new Promise((ok) => { const off = fb.onAuthStateChanged(fb.auth, (u) => { off(); ok(u); }); });
+  if (user && !user.isAnonymous) { await ouvrirSuperviseur(user); return session; }
+  // Le lien n'est mémorisé qu'après un code valide : ouvrir un lien sans code ne bloque pas l'appli
+  const lienMemo = localStorage.getItem('lienChauffeur');
+  const code = localStorage.getItem('codeChauffeur');
+  const essai = lien || lienMemo;
+  if (essai && code && (!lien || lien === lienMemo)) {
+    try { await ouvrirChauffeur(essai, code); return session; } catch { localStorage.removeItem('codeChauffeur'); }
+  }
+  if (lien) { session.role = 'code'; session.lienEnAttente = lien; return session; }
   session.role = 'deconnecte';
   return session;
 }
@@ -117,6 +121,13 @@ export async function motDePasseOublie(email) {
   await fb.sendPasswordResetEmail(fb.auth, email.trim());
 }
 
+/** Quitter l'écran du code sans se connecter (ex. : le superviseur a ouvert un lien chauffeur). */
+export function oublierLien() {
+  session.role = 'deconnecte';
+  session.lienEnAttente = null;
+  history.replaceState(null, '', location.pathname + location.search);
+}
+
 export async function deconnexion() {
   await fb.signOut(fb.auth);
   localStorage.removeItem('codeChauffeur');
@@ -136,8 +147,8 @@ export async function ouvrirChauffeur(lien, code) {
   if (!f.actif) throw new Error('Ce lien a été désactivé. Demande un nouveau lien.');
   Object.assign(session, { role: 'chauffeur', uid: fb.auth.currentUser.uid, acces, nom: f.nom, owner: f.owner, chauffeurs: [] });
   localStorage.setItem('codeChauffeur', code);
+  localStorage.setItem('lienChauffeur', lien);
   localStorage.setItem('reglages', JSON.stringify({ ...reglages(), centre: f.centre || DEFAUTS.centre, rayonPeriph: f.rayonPeriph || DEFAUTS.rayonPeriph, frere: f.frere || 'Moi', domicile: null }));
-  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
 }
 
 // ---------- Chauffeurs (superviseur) ----------

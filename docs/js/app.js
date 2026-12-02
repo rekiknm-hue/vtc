@@ -3,7 +3,7 @@ import { analyser } from './parse.js';
 import { creneau, fraisApproche, montantChauffeur, kmIk, kmCourseRetenus, volOiseau } from './calc.js';
 import { geocoder, distanceRoute } from './geo.js';
 import { importerUber, releve, periodeMois, periodeSemaine, decaler, TAUX_MENSUEL } from './ik.js';
-import { courses, reglages, enregistrerReglages, nouvelId, session, partage, demarrer, connexion, motDePasseOublie, deconnexion, ouvrirChauffeur, chauffeurs as gestionChauffeurs, ik as donneesIk } from './store.js';
+import { courses, reglages, enregistrerReglages, nouvelId, session, partage, demarrer, connexion, motDePasseOublie, deconnexion, ouvrirChauffeur, chauffeurs as gestionChauffeurs, ik as donneesIk, oublierLien } from './store.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const vue = $('#vue');
@@ -704,7 +704,15 @@ function ecranConnexion() {
     <button class="btn" id="go">Se connecter</button>
     <button class="btn lien" id="oubli">Mot de passe oublié</button>
     <button class="btn lien" id="creer">Première fois : créer le compte</button></div>
-    <div class="xs" style="text-align:center">Chauffeur : ouvre le lien reçu par message.</div>`;
+    <div class="card"><h2>Chauffeur</h2><div class="sm" style="margin-bottom:8px">Ouvre le lien reçu par message, ou colle-le ici.</div>
+      <input id="lienColle" placeholder="https://…#c=…" autocomplete="off" spellcheck="false">
+      <button class="btn sec" id="goLien" style="margin-top:10px">Continuer</button></div>`;
+  $('#goLien').onclick = () => {
+    const m = $('#lienColle').value.match(/#c=([A-Za-z0-9]+)/);
+    if (!m) return toast('Lien non reconnu : il doit contenir « #c= ».');
+    location.hash = 'c=' + m[1];
+    location.reload();
+  };
   const err = (e) => {
     const m = { 'auth/invalid-credential': 'E-mail ou mot de passe incorrect.', 'auth/wrong-password': 'Mot de passe incorrect.', 'auth/user-not-found': 'Compte inconnu.',
       'auth/email-already-in-use': 'Ce compte existe déjà : connecte-toi.', 'auth/weak-password': 'Mot de passe trop court (6 caractères minimum).',
@@ -729,12 +737,14 @@ function ecranCode() {
     <div class="sm" style="margin-bottom:10px">Saisis le code reçu avec ton lien.</div>
     <input id="code" inputmode="numeric" maxlength="4" autocomplete="one-time-code" style="font-size:28px;text-align:center;letter-spacing:.4em">
     <div id="msg" style="margin-top:10px"></div>
-    <button class="btn" id="go" style="margin-top:10px">Entrer</button></div>`;
+    <button class="btn" id="go" style="margin-top:10px">Entrer</button></div>
+    <button class="btn lien" id="sup">Je suis superviseur : aller à la connexion</button>`;
+  $('#sup').onclick = () => { oublierLien(); rendre(); };
   $('#go').onclick = async () => {
     const code = $('#code').value.trim();
     if (!/^\d{4}$/.test(code)) return toast('Le code fait 4 chiffres.');
     try {
-      await ouvrirChauffeur(localStorage.getItem('lienChauffeur'), code);
+      await ouvrirChauffeur(session.lienEnAttente, code);
       document.querySelector('.tabs').hidden = false; etat.onglet = 'courses'; aller('courses');
     } catch (e) { $('#msg').innerHTML = `<div class="alerte erreur">${esc(e.code === 'permission-denied' ? 'Code incorrect.' : e.message)}</div>`; }
   };
