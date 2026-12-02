@@ -416,9 +416,16 @@ export const courses = {
       window.dispatchEvent(new CustomEvent('hors-ligne'));
     }
   },
-  /** Restauration d'une sauvegarde : ajoute ou remplace, n'efface rien. */
+  /** Restauration d'une sauvegarde : ajoute seulement les courses absentes (une course existante,
+   *  peut-être modifiée depuis, n'est jamais remplacée par sa vieille copie). Renvoie { ajoutees, gardees }. */
   async importer(liste) {
-    for (const c of liste) await courses.ecrire(c);
+    const deja = new Set((await courses.tout()).map((c) => c.id));
+    let ajoutees = 0;
+    for (const c of liste) {
+      if (!c || !c.id || deja.has(c.id)) continue;
+      await courses.ecrire(c); ajoutees++;
+    }
+    return { ajoutees, gardees: liste.length - ajoutees };
   },
 };
 

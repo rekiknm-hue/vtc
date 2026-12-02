@@ -614,7 +614,7 @@ function ecranChauffeurs() {
     <div class="card"><h2>Ajouter un chauffeur</h2>
       <div class="g2" style="grid-template-columns:1fr auto"><input id="nouveauCh" placeholder="Prénom (ou prénom et nom)" autocapitalize="words">
       <button class="btn" id="ajoutCh" style="width:auto;padding:0 18px">Ajouter</button></div>
-      <div class="xs" style="margin-top:8px">Chaque chauffeur reçoit un lien et un code. Il ne voit que ses courses et ce qui lui est dû.</div></div>
+      <div class="xs" style="margin-top:8px">Chaque chauffeur reçoit une invitation et crée son compte. Il ne voit que ses courses et ce qui lui est dû.</div></div>
     ${l.length ? '' : '<div class="vide">Aucun chauffeur pour l\'instant.</div>'}
     ${l.map((ch) => `<div class="card ch${ch.actif ? '' : ' inactif'}">
       <button class="poubelle" data-suppr="${esc(ch.acces)}" aria-label="Supprimer ${esc(ch.nom)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></svg></button>
@@ -647,7 +647,7 @@ function ecranChauffeurs() {
     if (gestionChauffeurs.liste().some((x) => x.nom.toLowerCase() === nom.toLowerCase() && !x.supprime)) return toast('Ce chauffeur existe déjà (ou est désactivé : réactive-le).');
     try {
       const { lien, code } = await gestionChauffeurs.creer(nom);
-      toast(`${nom} ajouté. Complète sa fiche, puis envoie-lui son lien.`);
+      toast(`${nom} ajouté. Complète sa fiche, puis envoie-lui son invitation.`);
       aller('ficheChauffeur', { acces: `${lien}-${code}` });
     } catch (e) { toast('Erreur : ' + e.message); }
   };
@@ -868,12 +868,14 @@ function ecranCompte() {
     const f = e.target.files[0];
     if (!f) return;
     try {
-      const j = JSON.parse(await f.text());
-      if (!Array.isArray(j.courses)) throw new Error('fichier non reconnu');
+      let j; try { j = JSON.parse(await f.text()); } catch { throw new Error('ce fichier n\'est pas une sauvegarde de l\'appli (.json).'); }
+      if (!j || !Array.isArray(j.courses)) throw new Error('ce fichier n\'est pas une sauvegarde de l\'appli.');
       if (!confirm(`Importer les ${j.courses.length} courses de la sauvegarde ? Les courses déjà présentes sont gardées.`)) return;
-      await courses.importer(j.courses);
-      if (j.reglages) enregistrerReglages({ ...reglages(), ...j.reglages });
-      toast('Sauvegarde restaurée.');
+      const r = await courses.importer(j.courses);
+      // réglages : seulement ceux encore vides (ne remplace ni la fiche, ni la signature, ni le domicile actuels)
+      if (j.reglages) { const act = reglages(); const comp = {}; for (const [k, v] of Object.entries(j.reglages)) if (act[k] == null || act[k] === '' || (Array.isArray(act[k]) && !act[k].length)) comp[k] = v; enregistrerReglages({ ...act, ...comp }); }
+      toast(`Sauvegarde restaurée : ${r.ajoutees} course${r.ajoutees > 1 ? 's' : ''} ajoutée${r.ajoutees > 1 ? 's' : ''}, ${r.gardees} déjà présente${r.gardees > 1 ? 's' : ''} (gardée${r.gardees > 1 ? 's' : ''} telle${r.gardees > 1 ? 's' : ''} quelle${r.gardees > 1 ? 's' : ''}).`);
+      rendre();
     } catch (err) { toast('Restauration impossible : ' + err.message); }
   };
 }
@@ -1363,7 +1365,7 @@ async function ecranIk() {
       const res = importerUber(await f.text());
       if (!res.nb) throw new Error('aucune course terminée dans ce fichier');
       await donneesIk.completer({ uber: res.parJour });
-      toast(`${res.nb} courses Uber importées (${Object.keys(res.parJour).length} jours).`);
+      toast(`${res.nb} courses Uber lues (${Object.keys(res.parJour).length} jours). Un jour déjà importé est remplacé, jamais compté deux fois.`);
       rendre();
     } catch (err) { toast('Import impossible : ' + err.message); }
   };
