@@ -102,3 +102,4 @@ textarea{min-height:170px;resize:vertical}
 .ch-actions .btn{flex:1;min-height:44px;padding:10px;font-size:14.5px;margin:0}
 details.card summary{cursor:pointer;list-style:none}
 @media(prefers-reduced-motion:reduce){.voile,.feuille{transition:none}}
+.tbl tr.actuelle td{font-weight:700;color:var(--blue)}

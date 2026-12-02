@@ -28,7 +28,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
-const VERSION = '1.8';
+const VERSION = '1.9';
 const SEUIL = 90; // px de glissement pour supprimer
 // Glisser une course : la supprime ; dans la liste des supprimées, la restaure.
 function activerGlissement(liste, restaurer = false) {
@@ -840,6 +840,7 @@ async function ecranIk() {
   const dateFr = (j) => new Date(j + 'T12:00').toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
   const an = p.fin.slice(0, 4);
   const cpt = (donnees.compteur || {})[p.cle] || {};
+  const tranche = r.cumulKm <= 5000 ? 1 : r.cumulKm <= 20000 ? 2 : 3;
   vue.innerHTML = `
     <div class="rapport-entete"><h2 style="margin:0">Relevé kilométrique · ${esc(reg.frere)}</h2>
       <div class="sm">Période : ${esc(p.libelle)} · Véhicule 5 CV · édité le ${new Date().toLocaleDateString('fr-FR')}</div></div>
@@ -853,10 +854,15 @@ async function ecranIk() {
       <div class="kv"><span>Uber (${r.uber.length} jour${r.uber.length > 1 ? 's' : ''})</span><span>${km(r.kmUber)}</span></div>
       <div class="kv"><span>Bolt${p.type === 'semaine' ? ' (part du mois)' : ''}</span><span>${km(r.kmBolt)}</span></div>
       ${r.compteur ? `<div class="kv"><span>Compteur : km roulés du mois</span><span>${km(r.compteur.roules)} · ${r.compteur.partPro} % pro</span></div>` : ''}</div></div>
-    <div class="card"><h2>Année ${esc(an)} au ${dateFr(p.fin)}</h2>
-      <div class="kv"><span>Km cumulés</span><span>${km(r.cumulKm)}</span></div>
-      <div class="kv"><span>IK annuelles au barème 5 CV</span><span>${eur(r.ikAnnuelleBareme)}</span></div>
-      <div class="xs" style="margin-top:4px">Chaque mois est calculé à ${String(TAUX_MENSUEL).replace('.', ',')} €/km (tranche au-delà de 20 000 km), puis régularisé en décembre sur le total réel.</div></div>
+    <div class="card"><h2>Barème IK 2025 · 5 CV</h2>
+      <table class="tbl"><thead><tr><th>Km pro dans l'année</th><th class="n">Calcul des IK</th></tr></thead><tbody>
+        <tr${tranche === 1 ? ' class="actuelle"' : ''}><td>Jusqu'à 5 000 km</td><td class="n">km × 0,636 €</td></tr>
+        <tr${tranche === 2 ? ' class="actuelle"' : ''}><td>De 5 001 à 20 000 km</td><td class="n">km × 0,357 € + 1 395 €</td></tr>
+        <tr${tranche === 3 ? ' class="actuelle"' : ''}><td>Au-delà de 20 000 km</td><td class="n">km × 0,427 €</td></tr></tbody></table>
+      <div class="xs" style="margin-top:6px">La tranche s'applique à <b>tous</b> les km de l'année (pas par paliers). Source : barème officiel, impots.gouv.fr.</div>
+      <div class="kv" style="margin-top:8px"><span>Km cumulés ${esc(an)} au ${dateFr(p.fin)}</span><span>${km(r.cumulKm)}</span></div>
+      <div class="kv"><span>IK si l'année s'arrêtait là</span><span>${eur(r.ikAnnuelleBareme)}</span></div>
+      <div class="alerte" style="margin:10px 0 0;background:#eff6ff;border-color:#bfdbfe;color:#1e3a8a"><b>Pourquoi 0,427 € chaque mois ?</b> Tu fais plus de 20 000 km pro par an : c'est la tranche qui s'appliquera à la fin de l'année. Le montant du mois est donc calculé à 0,427 €/km. En début d'année, la ligne « si l'année s'arrêtait là » est plus haute (première tranche à 0,636 €), mais elle redescend au taux de 0,427 € dès que le cumul dépasse 20 000 km. Le montant définitif se calcule en fin d'année sur le total réel.</div></div>
     ${p.type === 'mois' ? `<div class="card no-print"><h2>Compléter le mois</h2>
       <label class="f"><span>Km Bolt du mois (en attendant l'import de leur export)</span><input id="bolt" inputmode="decimal" value="${esc(String((donnees.bolt || {})[p.cle] ?? '').replace('.', ','))}"></label>
       <div class="g2"><label class="f"><span>Compteur début de mois</span><input id="cptD" inputmode="numeric" value="${esc(cpt.debut ?? '')}"></label>
@@ -921,10 +927,11 @@ async function ecranIk() {
       const blob = await pdfReleve({
         entete: { titre: `Relevé kilométrique · ${reg.frere}`, sousTitre: `Période : ${p.libelle} · Véhicule 5 CV · édité le ${new Date().toLocaleDateString('fr-FR')}` },
         resume,
-        annee: [[`Km cumulés ${an} au ${dateFr(p.fin)}`, km(r.cumulKm)], ['IK annuelles au barème 5 CV', eur(r.ikAnnuelleBareme)]],
+        annee: [[`Km cumulés ${an} au ${dateFr(p.fin)}`, km(r.cumulKm)], ["IK si l'année s'arrêtait là (barème 5 CV)", eur(r.ikAnnuelleBareme)],
+          ["Barème 5 CV : jusqu'à 5 000 km", 'km × 0,636 €'], ['De 5 001 à 20 000 km', 'km × 0,357 € + 1 395 €'], ['Au-delà de 20 000 km', 'km × 0,427 €']],
         lignes,
         notes: [`Méthode : chaque mission d'assistance compte domicile → prise en charge, la course, puis dépose → domicile (distances routières, arrondies au km). Uber : km des courses terminées de l'export. Bolt : km déclarés.`,
-          `Chaque mois est calculé à ${String(TAUX_MENSUEL).replace('.', ',')} €/km (tranche au-delà de 20 000 km), puis régularisé en décembre sur le total réel.`],
+          `Chaque mois est calculé à ${String(TAUX_MENSUEL).replace('.', ',')} €/km : plus de 20 000 km pro par an, c'est la tranche qui s'appliquera à tous les km de l'année. Montant définitif calculé en fin d'année sur le total réel.`],
       });
       await partager(`releve-ik-${p.cle}.pdf`, blob, 'application/pdf');
     } catch (err) { toast('PDF impossible : ' + err.message); }
