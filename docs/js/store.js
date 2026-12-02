@@ -13,6 +13,7 @@ const DEFAUTS = {
   frere: 'Moi',            // nom affiché pour les courses du frère (seules à compter dans les IK)
   chauffeurs: [],          // mode téléphone seul : noms des chauffeurs
   releve: { nom: '', societe: '', siret: '', modele: '', immat: '', cv: '5' }, // en-tête du relevé IK
+  envoiMail: null,         // { url, cle } : script Google pour envoyer les récaps par e-mail
   cleOrs: '',              // facultatif : clé OpenRouteService (repli des itinéraires)
   derniereSauvegarde: null,
 };

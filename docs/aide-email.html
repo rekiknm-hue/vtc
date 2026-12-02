@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Activer l'envoi des récaps par e-mail</title>
+<style>
+body{font:16px/1.5 system-ui,-apple-system,Roboto,sans-serif;margin:0;background:#f3f4f6;color:#111827}
+main{max-width:640px;margin:0 auto;padding:16px}
+h1{font-size:21px;margin:8px 0 4px}
+.sous{color:#6b7280;font-size:14px;margin-bottom:14px}
+ol{padding:0;margin:0;list-style:none;counter-reset:e}
+li{background:#fff;border-radius:14px;padding:14px 14px 14px 54px;margin-bottom:10px;position:relative;counter-increment:e}
+li::before{content:counter(e);position:absolute;left:14px;top:14px;width:28px;height:28px;border-radius:50%;background:#1d4ed8;color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center}
+b{font-weight:650}
+.note{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:12px;padding:12px;font-size:14px;margin:12px 0}
+code{background:#eef2ff;border-radius:6px;padding:1px 5px;font-size:14px}
+a{color:#1d4ed8}
+</style>
+</head>
+<body><main>
+<h1>Activer l'envoi direct des récaps par e-mail</h1>
+<div class="sous">Une seule fois, environ 10 minutes, de préférence sur ordinateur (ça marche aussi sur téléphone en « version pour ordinateur »). Gratuit : les e-mails partent de ton Gmail, 100 maximum par jour.</div>
+<ol>
+<li>Dans l'appli : <b>Compte › Avancé › « 1. Copier le script (avec ta clé) »</b>. Le script est copié.</li>
+<li>Ouvre <a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener">script.google.com (nouveau projet)</a>, connecté avec <b>le Gmail qui doit envoyer les récaps</b>.</li>
+<li>Efface tout le texte présent dans l'éditeur, puis <b>colle</b> le script. Clique sur l'icône disquette 💾 (Enregistrer). Tu peux renommer le projet « Récaps VTC ».</li>
+<li>En haut, choisis la fonction <code>autoriser</code> puis clique <b>Exécuter</b>. Google demande l'autorisation : <b>Examiner les autorisations</b> › ton compte › <b>Paramètres avancés</b> › <b>Accéder à Récaps VTC (non sécurisé)</b> › <b>Autoriser</b>.<br><small>Ce message « non sécurisé » est normal : c'est ton propre script, Google ne l'a simplement pas vérifié.</small></li>
+<li>En haut à droite : <b>Déployer › Nouveau déploiement</b>. Clique sur la roue ⚙ › <b>Application Web</b>. Règle <b>Exécuter en tant que : Moi</b> et <b>Qui a accès : Tout le monde</b>. Clique <b>Déployer</b>.</li>
+<li>Copie l'<b>URL de l'application Web</b> (elle finit par <code>/exec</code>).</li>
+<li>Dans l'appli : <b>Compte › Avancé</b>, colle ce lien dans « 2. Coller ici le lien du script », puis appuie sur <b>« 3. Tester »</b>. Tu dois recevoir un e-mail avec un PDF de test.</li>
+</ol>
+<div class="note"><b>Sécurité.</b> Le script n'envoie un e-mail que si la clé secrète est bonne ; cette clé n'est que dans ton espace de l'appli et dans ton script. Ne partage ni le script ni le lien. En cas de doute : dans Apps Script, <b>Déployer › Gérer les déploiements › Archiver</b> coupe tout.</div>
+<div class="note" style="background:#eff6ff;border-color:#bfdbfe;color:#1e3a8a"><b>Et le SMS ?</b> Aucun service gratuit ne permet d'envoyer un SMS automatiquement. L'appli ouvre ta messagerie avec le numéro et le résumé déjà remplis : il reste juste à appuyer sur Envoyer. Un SMS ne peut pas contenir de PDF, d'où l'e-mail.</div>
+<p><a href="./">‹ Revenir à l'appli</a></p>
+</main></body></html>

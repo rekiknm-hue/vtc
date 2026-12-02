@@ -28,7 +28,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
-const VERSION = '3.5';
+const VERSION = '3.6';
 const SEUIL = 90; // px de glissement pour supprimer
 // Glisser une course : la supprime ; dans la liste des supprimées, la restaure.
 function activerGlissement(liste, restaurer = false) {
@@ -579,10 +579,6 @@ function ecranChauffeurs() {
     return;
   }
   const tous = gestionChauffeurs.liste();
-  if (!etat.recapMois) etat.recapMois = etat.mois; // mois des récaps : celui affiché dans Courses, modifiable avec ‹ ›
-  const [ra, rm] = etat.recapMois.split('-').map(Number);
-  const libRecap = new Date(ra, rm - 1, 1).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
-  const libRecapCourt = new Date(ra, rm - 1, 1).toLocaleDateString('fr-FR', { month: 'long' });
   const suppr = tous.filter((x) => x.supprime);
   const l = (etat.voirChSuppr ? suppr : tous.filter((x) => !x.supprime)).sort((a, b) => (b.actif - a.actif) || a.nom.localeCompare(b.nom, 'fr'));
   const sousTitre = (ch) => {
@@ -607,8 +603,7 @@ function ecranChauffeurs() {
       <div class="g2" style="grid-template-columns:1fr auto"><input id="nouveauCh" placeholder="Prénom (ou prénom et nom)" autocapitalize="words">
       <button class="btn" id="ajoutCh" style="width:auto;padding:0 18px">Ajouter</button></div>
       <div class="xs" style="margin-top:8px">Chaque chauffeur reçoit un lien et un code. Il ne voit que ses courses et ce qui lui est dû.</div></div>
-    ${l.length ? `<div class="mois" style="margin-top:4px"><button data-recapdec="-1" aria-label="Mois précédent">‹</button><b>Récaps · ${esc(libRecap)}</b><button data-recapdec="1" aria-label="Mois suivant">›</button></div>`
-    : '<div class="vide">Aucun chauffeur pour l\'instant.</div>'}
+    ${l.length ? '' : '<div class="vide">Aucun chauffeur pour l\'instant.</div>'}
     ${l.map((ch) => `<div class="card ch${ch.actif ? '' : ' inactif'}">
       <button class="poubelle" data-suppr="${esc(ch.acces)}" aria-label="Supprimer ${esc(ch.nom)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></svg></button>
       <button class="ch-tete" data-fiche="${esc(ch.acces)}">
@@ -616,7 +611,7 @@ function ecranChauffeurs() {
         <span class="grow"><b>${esc(ch.nom)}</b><span class="xs">${sousTitre(ch)}</span></span>
         <span>${ch.actif ? (ch.siret && !ch.siretVerifie ? '<span class="pill p-todo">SIRET ?</span>' : '') : '<span class="pill p-ann">désactivé</span>'}</span>
       </button>
-      <div class="ch-actions"><button class="btn" data-recap="${esc(ch.acces)}">Envoyer le récap de ${esc(libRecapCourt)}</button></div>
+      <div class="ch-actions"><button class="btn" data-recap="${esc(ch.acces)}">Envoyer le récap</button></div>
       <div class="ch-actions">
         ${ch.actif ? `<button class="btn sec" data-lien="${esc(ch.acces)}">Envoyer le lien</button>` : ''}
         <button class="btn ${ch.actif ? 'warn' : 'sec'}" data-actif="${esc(ch.acces)}" data-v="${ch.actif ? '0' : '1'}">${ch.actif ? 'Désactiver' : 'Réactiver'}</button>
@@ -644,17 +639,7 @@ function ecranChauffeurs() {
     } catch (e) { toast('Erreur : ' + e.message); }
   };
   vue.querySelectorAll('[data-lien]').forEach((b) => b.onclick = () => envoyerLien(b.dataset.lien));
-  vue.querySelectorAll('[data-recap]').forEach((b) => b.onclick = async () => {
-    const ch = tous.find((x) => x.acces === b.dataset.recap);
-    const txt = b.textContent; b.disabled = true; b.textContent = 'Préparation du PDF…';
-    try { await envoyerRecap(ch, etat.recapMois); } catch (e) { toast('Récap impossible : ' + e.message); }
-    finally { b.disabled = false; b.textContent = txt; }
-  });
-  vue.querySelectorAll('[data-recapdec]').forEach((b) => b.onclick = () => {
-    const [a, m] = etat.recapMois.split('-').map(Number);
-    const d = new Date(a, m - 1 + Number(b.dataset.recapdec), 1);
-    etat.recapMois = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; rendre();
-  });
+  vue.querySelectorAll('[data-recap]').forEach((b) => b.onclick = () => feuilleRecap(tous.find((x) => x.acces === b.dataset.recap)));
   vue.querySelectorAll('[data-fiche]').forEach((b) => b.onclick = () => aller('ficheChauffeur', { acces: b.dataset.fiche }));
   vue.querySelectorAll('[data-actif]').forEach((b) => b.onclick = async () => {
     const activer = b.dataset.v === '1';
@@ -750,7 +735,14 @@ function ecranCompte() {
       <label class="f"><span>« Dans le périphérique » = à moins de … km du centre (vol d'oiseau)</span><input id="rayon" inputmode="decimal" value="${esc(String(reg.rayonPeriph).replace('.', ','))}"></label>
       <div class="xs">Le montant d'approche reste modifiable sur chaque course.</div></div>
     <details class="card"><summary><h2 style="display:inline">Avancé</h2></summary>
-      <label class="f" style="margin-top:10px"><span>Clé OpenRouteService (facultatif, secours des itinéraires)</span><input id="ors" value="${esc(reg.cleOrs)}" autocomplete="off" spellcheck="false"></label></details>
+      <label class="f" style="margin-top:10px"><span>Clé OpenRouteService (facultatif, secours des itinéraires)</span><input id="ors" value="${esc(reg.cleOrs)}" autocomplete="off" spellcheck="false"></label>
+      <h2 style="margin-top:16px">Envoi direct des récaps par e-mail</h2>
+      <div class="xs" style="margin-bottom:8px">Gratuit : les e-mails partent de ton Gmail (jusqu'à 100 par jour), PDF en pièce jointe. Installation unique, 10 minutes.</div>
+      <a class="btn sec" href="./aide-email.html" target="_blank" rel="noopener">Voir les étapes d'installation</a>
+      <button class="btn sec" id="copScript" style="margin-top:8px">1. Copier le script (avec ta clé)</button>
+      <label class="f" style="margin-top:10px"><span>2. Coller ici le lien du script (se termine par /exec)</span><input id="mailUrl" value="${esc((reg.envoiMail || {}).url || '')}" autocomplete="off" spellcheck="false" inputmode="url" placeholder="https://script.google.com/macros/s/…/exec"></label>
+      <button class="btn sec" id="testMail">3. Tester (m'envoyer un e-mail)</button>
+      <div id="mailEtat" class="xs" style="margin-top:6px">${(reg.envoiMail || {}).url ? 'Envoi direct activé.' : 'Pas encore activé.'}</div></details>
     <div id="msg"></div>
     <button class="btn" id="enreg">Enregistrer</button>
     <div class="card" style="margin-top:16px"><h2>Sauvegarde</h2>
@@ -761,6 +753,38 @@ function ecranCompte() {
     ${partage ? '<button class="btn warn" id="deco" style="margin-top:4px">Se déconnecter</button>' : ''}
     <div class="xs" style="text-align:center;margin-top:12px">Version ${VERSION} · ${partage ? 'base partagée' : 'données sur ce téléphone uniquement'}</div>`;
   if (partage) $('#deco').onclick = () => confirm('Se déconnecter ?') && deconnexion();
+  const confMail = () => {
+    const r = reglages();
+    if (!r.envoiMail || !r.envoiMail.cle) {
+      const a = crypto.getRandomValues(new Uint8Array(18));
+      r.envoiMail = { url: '', cle: Array.from(a, (x) => x.toString(16).padStart(2, '0')).join('') };
+      enregistrerReglages(r);
+    }
+    return r.envoiMail;
+  };
+  $('#copScript').onclick = async () => {
+    const s = scriptGmail(confMail().cle);
+    try { await navigator.clipboard.writeText(s); toast('Script copié. Colle-le dans Apps Script.'); } catch { prompt('Copie ce script :', s); }
+  };
+  $('#mailUrl').onchange = () => {
+    const u = $('#mailUrl').value.trim();
+    if (u && !/^https:\/\/script\.google\.com\/.+\/exec$/.test(u)) { $('#mailEtat').textContent = 'Lien non reconnu : il doit commencer par https://script.google.com/ et finir par /exec.'; return; }
+    const r = reglages(); r.envoiMail = { ...confMail(), url: u }; enregistrerReglages(r);
+    $('#mailEtat').textContent = u ? 'Lien enregistré. Fais le test.' : 'Envoi direct désactivé.';
+  };
+  $('#testMail').onclick = async () => {
+    const c = reglages().envoiMail || {};
+    if (!c.url) return toast('Colle d\'abord le lien du script.');
+    const a = prompt('Adresse e-mail pour le test :', session.email || '');
+    if (!mailValide(a)) return;
+    $('#mailEtat').textContent = 'Envoi du test…';
+    try {
+      const { jsPDF } = await import('../vendor/jspdf.js');
+      const d = new jsPDF(); d.text('Test d\'envoi des recaps : tout fonctionne.', 20, 30);
+      const j = await envoyerMailDirect(c, a, 'Test envoi des récaps', 'Si tu lis cet e-mail avec un PDF joint, l\'envoi direct des récaps fonctionne.', d.output('blob'), 'test.pdf', '');
+      $('#mailEtat').textContent = `Test réussi : e-mail envoyé à ${a}.${j.reste != null ? ` Il reste ${j.reste} envois aujourd'hui.` : ''}`;
+    } catch (e) { $('#mailEtat').textContent = 'Échec du test : ' + e.message; }
+  };
   const sig = padSignature($('#sig'), rv.signature || '');
   let verifSiret = rv.siretVerif || null;
   brancherRechercheSociete('rv', { societe: $('#rvSoc'), adresse: $('#rvAdrSoc'), res: $('#rvResSiret') }, (v) => { verifSiret = v; });
@@ -832,7 +856,7 @@ async function exporter(type) {
   const reg = reglages();
   const toutes = await courses.tout();
   if (type === 'json') {
-    const r = { ...reg }; delete r.cleOrs; // la clé ne quitte pas le téléphone
+    const r = { ...reg }; delete r.cleOrs; delete r.envoiMail; // les clés ne quittent pas le téléphone
     await partager(`sauvegarde-courses-${aujourdhui()}.json`, JSON.stringify({ version: 1, exporteLe: new Date().toISOString(), reglages: r, courses: toutes }, null, 1), 'application/json');
     reg.derniereSauvegarde = new Date().toISOString(); enregistrerReglages(reg);
     return;
@@ -936,8 +960,7 @@ function ecranFicheChauffeur() {
     <div id="msg"></div>
     <button class="btn" id="enregFiche">Enregistrer la fiche</button>
     <div class="card" style="margin-top:16px"><h2>Récap du mois</h2>
-      <div class="xs" style="margin:-2px 0 10px">PDF de ses courses et du montant dû, à envoyer par WhatsApp ou e-mail.</div>
-      <label class="f"><span>Mois</span><input type="month" id="recapMois" value="${esc(etat.mois)}"></label>
+      <div class="xs" style="margin:-2px 0 10px">PDF de ses courses et du montant dû, envoyé par e-mail et SMS (mois au choix).</div>
       <button class="btn sec" id="envRecap">Envoyer le récap</button></div>
     <div class="card"><h2>Accès</h2>
       <div class="xs" style="margin:-2px 0 10px">En cas de doute (lien transféré, téléphone perdu) : un nouveau lien et un nouveau code. L'ancien lien ne marchera plus ; ses courses sont gardées.</div>
@@ -953,7 +976,7 @@ function ecranFicheChauffeur() {
       aller('ficheChauffeur', { acces: nouvel });
     } catch (e) { toast('Régénération impossible : ' + e.message); b.disabled = false; b.textContent = 'Régénérer le lien'; }
   };
-  $('#envRecap').onclick = () => envoyerRecap(ch, $('#recapMois').value).catch((e) => toast('Récap impossible : ' + e.message));
+  $('#envRecap').onclick = () => feuilleRecap(gestionChauffeurs.liste().find((x) => x.acces === ch.acces) || ch);
 
   let derniere = verif || null;
   brancherRechercheSociete('f', { societe: $('#fSociete'), adresse: $('#fAdrSoc'), res: $('#resSiret') }, (v) => { derniere = v; });
@@ -1024,15 +1047,45 @@ function brancherRechercheSociete(prefixe, champs, surChoix) {
   siret.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); chercher(); } });
 }
 
-/** Récap mensuel d'un chauffeur : PDF de ses courses et du montant dû, partagé (WhatsApp, e-mail…). */
-async function envoyerRecap(ch, aaaamm) {
-  if (!/^\d{4}-\d{2}$/.test(aaaamm || '')) return toast('Choisis le mois.');
+/** Script Google Apps Script à installer sur le compte Gmail du superviseur (envoi direct des récaps). */
+function scriptGmail(cle) {
+  return `// Envoi des récaps chauffeurs (appli VTC). Ne partage pas ce script : il contient ta clé.
+const CLE = '${cle}';
+
+function doPost(e) {
+  try {
+    const d = JSON.parse(e.postData.contents);
+    if (d.cle !== CLE) return reponse({ ok: false, erreur: 'clé incorrecte' });
+    if (!/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(d.a || '')) return reponse({ ok: false, erreur: 'adresse e-mail invalide' });
+    const pdf = Utilities.newBlob(Utilities.base64Decode(d.pdf), 'application/pdf', d.nomFichier || 'recap.pdf');
+    MailApp.sendEmail({ to: d.a, subject: String(d.sujet || 'Récap'), body: String(d.texte || ''), name: String(d.expediteur || ''), attachments: [pdf] });
+    return reponse({ ok: true, reste: MailApp.getRemainingDailyQuota() });
+  } catch (err) {
+    return reponse({ ok: false, erreur: String(err.message || err) });
+  }
+}
+
+function autoriser() { MailApp.getRemainingDailyQuota(); }
+
+function reponse(o) {
+  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+`;
+}
+
+/** Courses d'un chauffeur sur un mois (hors supprimées). */
+async function coursesDuChauffeur(ch, aaaamm) {
+  const toutes = await courses.tout();
+  return toutes.filter((c) => !c._frere && c.chauffeur === ch.nom && !c.supprimee && (c.date || '').startsWith(aaaamm))
+    .sort((a, b) => (a.date + a.heure).localeCompare(b.date + b.heure));
+}
+
+/** Récap mensuel d'un chauffeur : fabrique le PDF et le texte d'accompagnement (null si aucune course). */
+async function preparerRecap(ch, aaaamm) {
   const reg = reglages();
   const rv = { nom: '', societe: '', siret: '', ...(reg.releve || {}) };
-  const toutes = await courses.tout();
-  const lst = toutes.filter((c) => !c._frere && c.chauffeur === ch.nom && !c.supprimee && (c.date || '').startsWith(aaaamm))
-    .sort((a, b) => (a.date + a.heure).localeCompare(b.date + b.heure));
-  if (!lst.length) return toast(`Aucune course de ${ch.nom} sur ce mois.`);
+  const lst = await coursesDuChauffeur(ch, aaaamm);
+  if (!lst.length) return null;
   const [a, m] = aaaamm.split('-').map(Number);
   const libMois = new Date(a, m - 1, 1).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
   let totKm = 0, totMontant = 0, nb = 0;
@@ -1057,8 +1110,105 @@ async function envoyerRecap(ch, aaaamm) {
     lignes, totaux: { nb, km: km(totKm), montant: eur(Math.round(totMontant * 100) / 100) },
     tarifs: 'Tarifs HT : jour (7 h-20 h) 1,55 €/km, minimum 18,18 € ; nuit 2,16 €/km, minimum 27,27 € ; frais d\'approche selon la distance au centre de Nantes ; DPR = minimum du créneau.',
   });
-  const texte = `Bonjour ${ch.prenom || ch.nom}, voici ton récap de ${libMois} : ${nb} course${nb > 1 ? 's' : ''}, environ ${eur(Math.round(totMontant * 100) / 100)} HT (estimation, susceptible d'être revue).`;
-  await partager(`recap-${ch.nom.replace(/\s+/g, '-').toLowerCase()}-${aaaamm}.pdf`, blob, 'application/pdf', texte);
+  const resume = `${nb} course${nb > 1 ? 's' : ''}, environ ${eur(Math.round(totMontant * 100) / 100)} HT (estimation, susceptible d'être revue)`;
+  return {
+    blob, libMois, resume, expediteur: rv.societe || rv.nom || '',
+    nom: `recap-${ch.nom.replace(/\s+/g, '-').toLowerCase()}-${aaaamm}.pdf`,
+    texte: `Bonjour ${ch.prenom || ch.nom}, voici ton récap de ${libMois} : ${resume}.`,
+  };
+}
+
+const moisDecale = (aaaamm, n) => { const [a, m] = aaaamm.split('-').map(Number); const d = new Date(a, m - 1 + n, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+const libelleMois = (aaaamm) => { const [a, m] = aaaamm.split('-').map(Number); return new Date(a, m - 1, 1).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }); };
+const mailValide = (x) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x || '');
+const telPropre = (x) => (x || '').replace(/[^\d+]/g, '');
+
+/** Envoi direct d'un e-mail avec PDF joint, via le script Google (Gmail du superviseur). */
+async function envoyerMailDirect(conf, a, sujet, texte, blob, nomFichier, expediteur) {
+  const pdf = await new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = ko; r.readAsDataURL(blob); });
+  const rep = await fetch(conf.url, { method: 'POST', body: JSON.stringify({ cle: conf.cle, a, sujet, texte, pdf, nomFichier, expediteur }) });
+  let j; try { j = await rep.json(); } catch { throw new Error('réponse du script illisible (vérifie le lien du script)'); }
+  if (!j.ok) throw new Error(j.erreur || 'refusé par le script');
+  return j;
+}
+
+/** Feuille « Envoyer le récap » : choix du mois, puis envoi par e-mail (PDF joint) et SMS. */
+async function feuilleRecap(ch) {
+  fermerMenu();
+  let mois = etat.mois;
+  const conf = reglages().envoiMail || {};
+  const auto = !!(conf.url && conf.cle);
+  const mail = mailValide(ch.email) ? ch.email.trim() : '';
+  const tel = telPropre(ch.telephone);
+  const m = document.createElement('div');
+  m.className = 'voile'; m.id = 'menuAjout';
+  m.innerHTML = `<div class="feuille" role="dialog" aria-label="Envoyer le récap">
+    <div class="poignee"></div><h2>Récap de ${esc(ch.nom)}</h2>
+    <div class="mois" style="margin:0 0 4px"><button id="rmPrec" aria-label="Mois précédent">‹</button><b id="rmLib"></b><button id="rmSuiv" aria-label="Mois suivant">›</button></div>
+    <div class="xs" id="rmNb" style="text-align:center;margin-bottom:10px">&nbsp;</div>
+    <div class="card" style="margin-bottom:10px">
+      <div class="kv"><span>📧 E-mail</span><span>${mail ? esc(mail) : '<span class="pill p-todo">à compléter</span>'}</span></div>
+      <div class="kv"><span>💬 SMS</span><span>${tel ? esc(ch.telephone) : '<span class="pill p-todo">à compléter</span>'}</span></div>
+      <div class="xs" style="margin-top:6px">${auto ? 'Le PDF part directement par e-mail depuis ton Gmail. Le SMS (résumé, sans PDF) s\'ouvre ensuite, prêt à envoyer.'
+        : 'Envoi direct par e-mail pas encore activé (Compte › Avancé) : le PDF s\'ouvrira dans le partage, choisis Gmail ; l\'adresse est copiée, colle-la.'}</div>
+      ${!mail || !tel ? '<button class="btn lien" id="rmFiche" style="min-height:36px">Compléter la fiche du chauffeur</button>' : ''}</div>
+    <button class="btn" id="rmEnvoyer"></button>
+    <button class="btn sec" id="rmAutre" style="margin-top:8px">Autre moyen (WhatsApp…)</button>
+    <button class="btn lien" id="rmFermer">Fermer</button></div>`;
+  document.body.appendChild(m);
+  requestAnimationFrame(() => m.classList.add('on'));
+  m.addEventListener('click', (e) => { if (e.target === m) fermerMenu(); });
+  $('#rmFermer').onclick = fermerMenu;
+  if ($('#rmFiche')) $('#rmFiche').onclick = () => { fermerMenu(); aller('ficheChauffeur', { acces: ch.acces }); };
+  const canaux = [mail && 'e-mail', tel && 'SMS'].filter(Boolean);
+  const btn = $('#rmEnvoyer');
+  btn.textContent = canaux.length ? `Envoyer par ${canaux.join(' + ')}` : 'Envoyer';
+  btn.disabled = !canaux.length;
+  const maj = async () => {
+    $('#rmLib').textContent = libelleMois(mois);
+    $('#rmNb').textContent = 'Comptage…';
+    const n = (await coursesDuChauffeur(ch, mois)).length;
+    if ($('#rmNb')) $('#rmNb').textContent = n ? `${n} course${n > 1 ? 's' : ''} ce mois-ci` : 'Aucune course ce mois-ci';
+  };
+  $('#rmPrec').onclick = () => { mois = moisDecale(mois, -1); maj(); };
+  $('#rmSuiv').onclick = () => { mois = moisDecale(mois, 1); maj(); };
+  maj();
+  const preparer = async (b) => {
+    const t = b.textContent; b.disabled = true; b.textContent = 'Préparation du PDF…';
+    try {
+      const r = await preparerRecap(ch, mois);
+      if (!r) toast(`Aucune course de ${ch.nom} en ${libelleMois(mois)}.`);
+      return r;
+    } finally { b.disabled = false; b.textContent = t; }
+  };
+  $('#rmAutre').onclick = async () => {
+    try { const r = await preparer($('#rmAutre')); if (r) await partager(r.nom, r.blob, 'application/pdf', r.texte); } catch (e) { toast('Récap impossible : ' + e.message); }
+  };
+  btn.onclick = async () => {
+    let r;
+    try { r = await preparer(btn); } catch (e) { return toast('Récap impossible : ' + e.message); }
+    if (!r) return;
+    let mailParti = false;
+    if (mail) {
+      const sujet = `Récap de vos courses – ${r.libMois}`;
+      const corps = `${r.texte}\n\nLe détail est dans le PDF joint. Les montants sont des estimations, susceptibles d'être revues.\n\n${r.expediteur}`;
+      if (auto) {
+        btn.disabled = true; btn.textContent = 'Envoi de l\'e-mail…';
+        try { await envoyerMailDirect(conf, mail, sujet, corps, r.blob, r.nom, r.expediteur); mailParti = true; toast(`E-mail envoyé à ${mail}.`); }
+        catch (e) { toast('E-mail non envoyé : ' + e.message); }
+        finally { btn.disabled = false; btn.textContent = `Envoyer par ${canaux.join(' + ')}`; }
+      } else {
+        try { await navigator.clipboard.writeText(mail); } catch { /* presse-papiers indisponible */ }
+        await partager(r.nom, r.blob, 'application/pdf', corps);
+        mailParti = true;
+      }
+    }
+    if (tel) {
+      const sms = `${r.texte}${mailParti ? ' Le PDF détaillé t\'a été envoyé par e-mail.' : ''}`;
+      const url = `sms:${tel}?body=${encodeURIComponent(sms)}`;
+      if (window.__ouvrir) window.__ouvrir(url); else location.href = url; // __ouvrir : uniquement pour les tests
+    }
+  };
 }
 
 function resultatSiret(r, siret) {
