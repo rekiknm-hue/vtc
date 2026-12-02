@@ -398,6 +398,10 @@ async function ecranFiche() {
       if (bloc.hidden) {
         bloc.hidden = false; $('#msg').innerHTML = '';
         bloc.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (!navigator.onLine) {
+          bloc.querySelector('.alerte').textContent = 'Pas de réseau : les km ne peuvent pas être calculés. Réessaie « Enregistrer » dès que le réseau revient, ou saisis les km à la main.';
+          return toast('Pas de réseau : calcul des km impossible pour l\'instant.');
+        }
         return toast('Adresse hors liste : saisis les km à la main, puis confirme.');
       }
       const kc = nombre('kmmCourse'), ka = nombre('kmmAller'), kr = nombre('kmmRetour');
