@@ -351,14 +351,18 @@ function collectionPour(c) {
 const propre = (c) => JSON.parse(JSON.stringify(c, (k, v) => (k.startsWith('_') || v === undefined ? undefined : v)));
 
 export const courses = {
-  async tout() {
-    if (session.role === 'local') return tx('readonly', (s) => s.getAll());
+  /** Courses visibles. plage = { de, a } (AAAA-MM-JJ) : ne lit que cette période, pour limiter les lectures
+   *  (quota gratuit de 50 000 lectures par jour, et vitesse quand l'historique grossit). */
+  async tout(plage = null) {
+    const dansPlage = (c) => !plage || ((c.date || '') >= plage.de && (c.date || '') <= plage.a);
+    if (session.role === 'local') return (await tx('readonly', (s) => s.getAll())).filter(dansPlage);
     const cols = session.role === 'chauffeur'
       ? [`chauffeurs/${session.acces}/courses`]
       : [`espaces/${session.uid}/courses`, ...session.chauffeurs.map((c) => `chauffeurs/${c.acces}/courses`)];
     const res = [];
     await Promise.all(cols.map(async (col) => {
-      const s = await fb.getDocs(fb.collection(fb.db, col));
+      const ref = fb.collection(fb.db, col);
+      const s = await fb.getDocs(plage ? fb.query(ref, fb.where('date', '>=', plage.de), fb.where('date', '<=', plage.a)) : ref);
       // Le dossier fait foi (pas le nom écrit dans la course) : une course rangée chez un chauffeur
       // ne peut jamais compter dans les IK du frère, quel que soit le nom saisi.
       const ch = session.chauffeurs.find((x) => col === `chauffeurs/${x.acces}/courses`);
@@ -375,10 +379,11 @@ export const courses = {
     return res;
   },
   /** Courses d'un seul chauffeur (superviseur) : une seule requête au lieu de tout recharger. */
-  async duChauffeur(acces) {
+  async duChauffeur(acces, aaaamm) {
     const ch = session.chauffeurs.find((x) => x.acces === acces);
     const col = `chauffeurs/${acces}/courses`;
-    const s = await fb.getDocs(fb.collection(fb.db, col));
+    const ref = fb.collection(fb.db, col);
+    const s = await fb.getDocs(aaaamm ? fb.query(ref, fb.where('date', '>=', `${aaaamm}-01`), fb.where('date', '<=', `${aaaamm}-31`)) : ref);
     return s.docs.map((d) => { chemins.set(d.id, col); return { ...d.data(), _frere: false, chauffeur: ch ? ch.nom : d.data().chauffeur }; });
   },
   async lire(id) {

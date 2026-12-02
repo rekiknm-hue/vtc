@@ -143,7 +143,7 @@ async function ecranCourses() {
   $('#action').innerHTML = '';
   const reg = reglages();
   const n = rendu;
-  const toutes = (await courses.tout()).sort((a, b) => (b.date + b.heure).localeCompare(a.date + a.heure));
+  const toutes = (await courses.tout({ de: `${etat.mois}-01`, a: `${etat.mois}-31` })).sort((a, b) => (b.date + b.heure).localeCompare(a.date + a.heure));
   const duMois = toutes.filter((c) => (c.date || '').startsWith(etat.mois));
   const nbSuppr = duMois.filter((c) => c.supprimee).length;
   const mois = duMois.filter((c) => etat.voirSupprimees ? c.supprimee : !c.supprimee);
@@ -895,7 +895,7 @@ async function partager(nom, contenu, type, texte) {
 
 async function exporter(type) {
   const reg = reglages();
-  const toutes = await courses.tout();
+  const toutes = await courses.tout(type === 'json' ? null : { de: `${etat.mois}-01`, a: `${etat.mois}-31` });
   if (type === 'json') {
     const r = { ...reg }; delete r.cleOrs; delete r.envoiMail; // les clés ne quittent pas le téléphone
     await partager(`sauvegarde-courses-${aujourdhui()}.json`, JSON.stringify({ version: 1, exporteLe: new Date().toISOString(), reglages: r, courses: toutes }, null, 1), 'application/json');
@@ -1126,7 +1126,7 @@ function reponse(o) {
 
 /** Courses d'un chauffeur sur un mois (hors supprimées). */
 async function coursesDuChauffeur(ch, aaaamm) {
-  const toutes = partage && ch.acces ? await courses.duChauffeur(ch.acces) : await courses.tout();
+  const toutes = partage && ch.acces ? await courses.duChauffeur(ch.acces, aaaamm) : await courses.tout({ de: `${aaaamm}-01`, a: `${aaaamm}-31` });
   return toutes.filter((c) => !c._frere && c.chauffeur === ch.nom && !c.supprimee && (c.date || '').startsWith(aaaamm))
     .sort((a, b) => (a.date + a.heure).localeCompare(b.date + b.heure));
 }
@@ -1281,7 +1281,7 @@ async function ecranIk() {
   if (!periodeIk) periodeIk = periodeMois(aujourdhui().slice(0, 7));
   const p = periodeIk;
   const n = rendu;
-  const [toutes, donnees] = await Promise.all([courses.tout(), donneesIk.lire()]);
+  const [toutes, donnees] = await Promise.all([courses.tout({ de: `${p.debut.slice(0, 4)}-01-01`, a: p.fin }), donneesIk.lire()]);
   if (n !== rendu) return; // l'utilisateur a changé d'écran entre-temps
   const missions = toutes.map((c) => ({ ...c, kmIk: deriver(c, reg).kmIk }));
   const cvVeh = (reg.releve || {}).cv;
