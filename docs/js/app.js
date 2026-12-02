@@ -27,7 +27,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
-const VERSION = '1.4';
+const VERSION = '1.5';
 const SEUIL = 90; // px de glissement pour supprimer
 function activerGlissement(liste) {
   vue.querySelectorAll('.it[data-detail]').forEach((el) => {
@@ -568,7 +568,7 @@ function ecranChauffeurs() {
       <button class="ch-tete" data-fiche="${esc(ch.acces)}">
         <span class="avatar">${esc((ch.prenom || ch.nom || '?').trim().charAt(0).toUpperCase())}</span>
         <span class="grow"><b>${esc(ch.nom)}</b><span class="xs">${sousTitre(ch)}</span></span>
-        <span>${ch.actif ? (ch.siret && !ch.siretVerifie ? '<span class="pill p-todo">SIRET ?</span>' : '') : '<span class="pill p-ann">désactivé</span>'} ›</span>
+        <span>${ch.actif ? (ch.siret && !ch.siretVerifie ? '<span class="pill p-todo">SIRET ?</span>' : '') : '<span class="pill p-ann">désactivé</span>'}</span>
       </button>
       <div class="ch-actions">
         ${ch.actif ? `<button class="btn" data-lien="${esc(ch.acces)}">Envoyer le lien</button>` : ''}
