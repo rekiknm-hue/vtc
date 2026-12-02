@@ -3,7 +3,7 @@ import { analyser } from './parse.js';
 import { creneau, fraisApproche, montantChauffeur, kmIk, kmCourseRetenus, kmArrondi, volOiseau } from './calc.js';
 import { geocoder, distanceRoute } from './geo.js';
 import { siretValide, chiffresSiret, formaterImmat, verifierSiret } from './entreprise.js';
-import { importerUber, releve, periodeMois, periodeSemaine, decaler, TAUX_MENSUEL } from './ik.js';
+import { importerUber, releve, periodeMois, periodeSemaine, decaler } from './ik.js';
 import { courses, reglages, enregistrerReglages, nouvelId, session, partage, demarrer, connexion, motDePasseOublie, deconnexion, ouvrirChauffeur, chauffeurs as gestionChauffeurs, ik as donneesIk, oublierLien } from './store.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -28,7 +28,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
-const VERSION = '1.9';
+const VERSION = '2.0';
 const SEUIL = 90; // px de glissement pour supprimer
 // Glisser une course : la supprime ; dans la liste des supprimées, la restaure.
 function activerGlissement(liste, restaurer = false) {
@@ -840,7 +840,9 @@ async function ecranIk() {
   const dateFr = (j) => new Date(j + 'T12:00').toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
   const an = p.fin.slice(0, 4);
   const cpt = (donnees.compteur || {})[p.cle] || {};
-  const tranche = r.cumulKm <= 5000 ? 1 : r.cumulKm <= 20000 ? 2 : 3;
+  const tr = r.tranche, tranche = tr.n;
+  const tauxPeriode = r.total > 0 ? (r.ikPeriode / r.total).toLocaleString('fr-FR', { maximumFractionDigits: 3 }) : null;
+  const fr0 = (x) => Math.round(x).toLocaleString('fr-FR');
   vue.innerHTML = `
     <div class="rapport-entete"><h2 style="margin:0">Relevé kilométrique · ${esc(reg.frere)}</h2>
       <div class="sm">Période : ${esc(p.libelle)} · Véhicule 5 CV · édité le ${new Date().toLocaleDateString('fr-FR')}</div></div>
@@ -848,7 +850,8 @@ async function ecranIk() {
     <div class="mois no-print"><button data-ikdec="-1" aria-label="Période précédente">‹</button><b>${esc(p.libelle)}</b><button data-ikdec="1" aria-label="Période suivante">›</button></div>
     ${r.compteur && r.compteur.depasse ? `<div class="alerte erreur">Attention : ${km(r.total)} déclarés pour ${km(r.compteur.roules)} roulés au compteur. Vérifie avant de sortir le relevé.</div>` : ''}
     <div class="card"><div class="row"><div><div class="xs">Km professionnels</div><div class="big">${km(r.total)}</div></div>
-      <div style="text-align:right"><div class="xs">IK (× ${String(TAUX_MENSUEL).replace('.', ',')})</div><div class="big">${eur(r.ikPeriode)}</div></div></div>
+      <div style="text-align:right"><div class="xs">IK de la période</div><div class="big">${eur(r.ikPeriode)}</div></div></div>
+      <div class="xs" style="margin-top:4px">Tranche ${tranche} du barème (${tr.libelle} dans l'année)${tauxPeriode ? ` · soit ${tauxPeriode} €/km sur la période` : ''}</div>
       <div style="margin-top:8px">
       <div class="kv"><span>Missions d'assistance (${r.missions.length})</span><span>${km(r.kmAssistance)}</span></div>
       <div class="kv"><span>Uber (${r.uber.length} jour${r.uber.length > 1 ? 's' : ''})</span><span>${km(r.kmUber)}</span></div>
@@ -862,7 +865,10 @@ async function ecranIk() {
       <div class="xs" style="margin-top:6px">La tranche s'applique à <b>tous</b> les km de l'année (pas par paliers). Source : barème officiel, impots.gouv.fr.</div>
       <div class="kv" style="margin-top:8px"><span>Km cumulés ${esc(an)} au ${dateFr(p.fin)}</span><span>${km(r.cumulKm)}</span></div>
       <div class="kv"><span>IK si l'année s'arrêtait là</span><span>${eur(r.ikAnnuelleBareme)}</span></div>
-      <div class="alerte" style="margin:10px 0 0;background:#eff6ff;border-color:#bfdbfe;color:#1e3a8a"><b>Pourquoi 0,427 € chaque mois ?</b> Tu fais plus de 20 000 km pro par an : c'est la tranche qui s'appliquera à la fin de l'année. Le montant du mois est donc calculé à 0,427 €/km. En début d'année, la ligne « si l'année s'arrêtait là » est plus haute (première tranche à 0,636 €), mais elle redescend au taux de 0,427 € dès que le cumul dépasse 20 000 km. Le montant définitif se calcule en fin d'année sur le total réel.</div></div>
+      <div class="alerte" style="margin:10px 0 0;background:#eff6ff;border-color:#bfdbfe;color:#1e3a8a">
+        <b>Tu es en tranche ${tranche}</b> : ${km(r.cumulKm)} depuis le 1er janvier, donc IK de l'année = ${tr.formule} = ${eur(r.ikAnnuelleBareme)}.
+        ${tr.seuil ? `<br>Passage en tranche ${tranche + 1} dans ${fr0(tr.seuil - r.cumulKm)} km (à ${fr0(tr.seuil)} km).` : '<br>Dernière tranche : elle ne change plus jusqu\'à la fin de l\'année.'}
+        <br><br><b>Montant de la période</b> = IK de l'année à la fin de la période (${eur(r.ikAnnuelleBareme)}) − IK de l'année au début (${eur(Math.round((r.ikAnnuelleBareme - r.ikPeriode) * 100) / 100)}). Le taux suit donc la tranche tout seul, et le total des mois est toujours égal au barème officiel de l'année.</div></div>
     ${p.type === 'mois' ? `<div class="card no-print"><h2>Compléter le mois</h2>
       <label class="f"><span>Km Bolt du mois (en attendant l'import de leur export)</span><input id="bolt" inputmode="decimal" value="${esc(String((donnees.bolt || {})[p.cle] ?? '').replace('.', ','))}"></label>
       <div class="g2"><label class="f"><span>Compteur début de mois</span><input id="cptD" inputmode="numeric" value="${esc(cpt.debut ?? '')}"></label>
@@ -921,7 +927,7 @@ async function ecranIk() {
         .sort((x, y) => x.d.localeCompare(y.d))
         .map((l) => ({ date: new Date(l.d + 'T12:00').toLocaleDateString('fr-FR'), source: l.source, trajet: l.trajet, km: km(l.k) }));
       if (r.kmBolt) lignes.push({ date: '—', source: 'Bolt', trajet: `Km déclarés${p.type === 'semaine' ? ' (part du mois)' : ''}`, km: km(r.kmBolt) });
-      const resume = [['Km professionnels', km(r.total)], [`IK de la période (× ${String(TAUX_MENSUEL).replace('.', ',')} €/km)`, eur(r.ikPeriode)],
+      const resume = [['Km professionnels', km(r.total)], [`IK de la période (tranche ${r.tranche.n}, ${r.tranche.libelle})`, eur(r.ikPeriode)],
         [`Missions d'assistance (${r.missions.length})`, km(r.kmAssistance)], [`Uber (${r.uber.length} jour${r.uber.length > 1 ? 's' : ''})`, km(r.kmUber)], ['Bolt', km(r.kmBolt)]];
       if (r.compteur) resume.push(['Compteur : km roulés du mois', `${km(r.compteur.roules)} · ${r.compteur.partPro} % pro`]);
       const blob = await pdfReleve({
@@ -931,7 +937,7 @@ async function ecranIk() {
           ["Barème 5 CV : jusqu'à 5 000 km", 'km × 0,636 €'], ['De 5 001 à 20 000 km', 'km × 0,357 € + 1 395 €'], ['Au-delà de 20 000 km', 'km × 0,427 €']],
         lignes,
         notes: [`Méthode : chaque mission d'assistance compte domicile → prise en charge, la course, puis dépose → domicile (distances routières, arrondies au km). Uber : km des courses terminées de l'export. Bolt : km déclarés.`,
-          `Chaque mois est calculé à ${String(TAUX_MENSUEL).replace('.', ',')} €/km : plus de 20 000 km pro par an, c'est la tranche qui s'appliquera à tous les km de l'année. Montant définitif calculé en fin d'année sur le total réel.`],
+          `IK de la période = IK de l'année (barème 5 CV appliqué au cumul depuis le 1er janvier) à la fin de la période, moins la même chose au début. Le total des périodes est égal au barème officiel de l'année.`],
       });
       await partager(`releve-ik-${p.cle}.pdf`, blob, 'application/pdf');
     } catch (err) { toast('PDF impossible : ' + err.message); }
@@ -945,7 +951,7 @@ async function ecranIk() {
     corps.sort((x, y) => x[0].localeCompare(y[0]));
     const l = [['Date', 'Source', 'N° dossier', 'Départ', 'Arrivée', 'Km'], ...corps];
     if (r.kmBolt) l.push([p.cle, 'Bolt (déclaré)', '', '', '', num(r.kmBolt)]);
-    l.push([], ['Total km', '', '', '', '', num(r.total)], [`IK (× ${num(TAUX_MENSUEL)})`, '', '', '', '', num(r.ikPeriode)]);
+    l.push([], ['Total km', '', '', '', '', num(r.total)], [`IK (tranche ${r.tranche.n})`, '', '', '', '', num(r.ikPeriode)]);
     const csv = '\ufeff' + l.map((x) => x.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(';')).join('\r\n');
     partager(`releve-ik-${p.cle}.csv`, csv, 'text/csv').catch((err) => toast('Export impossible : ' + err.message));
   };

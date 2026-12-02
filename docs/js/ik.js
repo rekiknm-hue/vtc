@@ -3,7 +3,13 @@
 // Bolt (km saisis au mois en attendant le format de leur export).
 import { baremeIk5cv } from './calc.js';
 
-export const TAUX_MENSUEL = 0.427; // tranche au-delà de 20 000 km (5 CV), régularisée en décembre
+/** Tranche du barème 5 CV selon le total des km de l'année (la tranche s'applique à tous les km). */
+export function trancheIk(kmAnnee) {
+  const d = Number(kmAnnee) || 0;
+  if (d <= 5000) return { n: 1, libelle: "jusqu'à 5 000 km", formule: 'km × 0,636 €', taux: 0.636, seuil: 5000 };
+  if (d <= 20000) return { n: 2, libelle: 'de 5 001 à 20 000 km', formule: 'km × 0,357 € + 1 395 €', taux: 0.357, seuil: 20000 };
+  return { n: 3, libelle: 'au-delà de 20 000 km', formule: 'km × 0,427 €', taux: 0.427, seuil: null };
+}
 const MILE = 1.609344;
 const r1 = (x) => Math.round(x * 10) / 10;
 const r2 = (x) => Math.round(x * 100) / 100;
@@ -139,8 +145,11 @@ export function releve(p, missions, donnees = {}) {
     missions: assist.map((c) => ({ date: c.date, heure: c.heure, ref: c.ref, depart: c.depart, arrivee: c.arrivee, km: Number(c.kmIk) })),
     uber: uberJours.map(([date, km]) => ({ date, km: Number(km) })),
     kmAssistance, kmUber, kmBolt: kmB, total,
-    ikPeriode: r2(total * TAUX_MENSUEL),
-    cumulKm, ikAnnuelleBareme: baremeIk5cv(cumulKm),
+    // IK de la période = barème de l'année à la fin de la période − barème au début :
+    // le taux suit la tranche du cumul, et la somme des mois donne toujours le barème annuel exact.
+    cumulAvant: Math.max(0, r1(cumulKm - total)),
+    ikPeriode: r2(baremeIk5cv(cumulKm) - baremeIk5cv(Math.max(0, cumulKm - total))),
+    cumulKm, ikAnnuelleBareme: baremeIk5cv(cumulKm), tranche: trancheIk(cumulKm),
     compteur,
   };
 }

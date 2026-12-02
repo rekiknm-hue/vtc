@@ -44,7 +44,8 @@ test('relevé du mois : assistance + Uber + Bolt, IK à 0,427, garde-fou compteu
   assert.equal(r.kmUber, 28.1);
   assert.equal(r.kmBolt, 310);
   assert.equal(r.total, 378.1);
-  assert.equal(r.ikPeriode, 161.45);
+  assert.equal(r.ikPeriode, 240.47); // 378,1 km en 1re tranche × 0,636
+  assert.equal(r.tranche.n, 1);
   assert.equal(r.cumulKm, 378.1);
   assert.equal(r.compteur.roules, 300);
   assert.equal(r.compteur.depasse, true);
@@ -53,4 +54,15 @@ test('relevé du mois : assistance + Uber + Bolt, IK à 0,427, garde-fou compteu
 test('relevé de la semaine : Bolt au prorata des jours', () => {
   const r = releve(periodeSemaine('2027-01-05'), [], { bolt: { '2027-01': 310 } });
   assert.equal(r.kmBolt, 70); // 7 jours × 310 / 31
+});
+
+test('IK du mois = barème du cumul de fin − barème du cumul de début (changement de tranche)', () => {
+  // 4 000 km en janvier, 3 000 en février : février franchit les 5 000 km
+  const missions = [{ date: '2027-01-10', kmIk: 4000, statut: 'confirmee' }, { date: '2027-02-10', kmIk: 3000, statut: 'confirmee' }];
+  const jan = releve(periodeMois('2027-01'), missions, {});
+  const fev = releve(periodeMois('2027-02'), missions, {});
+  assert.equal(jan.ikPeriode, 2544); // 4 000 × 0,636
+  assert.equal(fev.tranche.n, 2);
+  assert.equal(fev.ikPeriode, 3894 - 2544); // (7 000 × 0,357 + 1 395) − 2 544
+  assert.equal(jan.ikPeriode + fev.ikPeriode, fev.ikAnnuelleBareme);
 });
