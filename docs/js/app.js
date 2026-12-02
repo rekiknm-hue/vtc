@@ -28,7 +28,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
-const VERSION = '2.5';
+const VERSION = '2.6';
 const SEUIL = 90; // px de glissement pour supprimer
 // Glisser une course : la supprime ; dans la liste des supprimées, la restaure.
 function activerGlissement(liste, restaurer = false) {
@@ -685,6 +685,8 @@ function ecranCompte() {
       <label class="f"><span>Nom et prénom</span><input id="rvNom" value="${esc(rv.nom)}" autocapitalize="words"></label>
       <div class="g2"><label class="f"><span>Société</span><input id="rvSoc" value="${esc(rv.societe)}"></label>
       <label class="f"><span>SIRET</span><input id="rvSiret" inputmode="numeric" value="${esc(rv.siret)}"></label></div>
+      <div id="rvResSiret">${rv.siretVerif ? resultatSiret(rv.siretVerif, rv.siret) : ''}</div>
+      <button class="btn sec" id="rvVerifSiret" style="margin-bottom:12px">Vérifier le SIRET</button>
       <label class="f"><span>Véhicule (marque et modèle, carte grise D.1 / D.3)</span><input id="rvModele" value="${esc(rv.modele)}" placeholder="ex. Toyota Auris hybride"></label>
       <div class="g2"><label class="f"><span>Immatriculation</span><input id="rvImmat" value="${esc(rv.immat)}" autocapitalize="characters" placeholder="AB-123-CD"></label>
       <label class="f"><span>Puissance fiscale (CV, carte grise P.6)</span><input id="rvCv" inputmode="numeric" value="${esc(rv.cv)}"></label></div>
@@ -710,6 +712,20 @@ function ecranCompte() {
     <div class="xs" style="text-align:center;margin-top:12px">Version ${VERSION} · ${partage ? 'base partagée' : 'données sur ce téléphone uniquement'}</div>`;
   if (partage) $('#deco').onclick = () => confirm('Se déconnecter ?') && deconnexion();
   const sig = padSignature($('#sig'), rv.signature || '');
+  let verifSiret = rv.siretVerif || null;
+  $('#rvVerifSiret').onclick = async () => {
+    const s = chiffresSiret($('#rvSiret').value);
+    if (!siretValide(s)) { $('#rvResSiret').innerHTML = '<div class="alerte erreur">Numéro invalide : la clé de contrôle ne correspond pas (faute de frappe ?).</div>'; return; }
+    const b = $('#rvVerifSiret'); b.disabled = true; b.textContent = 'Vérification…';
+    try {
+      const r = await verifierSiret(s);
+      verifSiret = { ...r, le: new Date().toISOString(), siret: s };
+      $('#rvResSiret').innerHTML = resultatSiret(verifSiret, s);
+      if (r.trouve && !$('#rvSoc').value.trim()) $('#rvSoc').value = r.nom;
+    } catch (e) {
+      $('#rvResSiret').innerHTML = `<div class="alerte">Numéro valide, mais l'annuaire des entreprises ne répond pas (${esc(e.message)}). Réessaie plus tard.</div>`;
+    } finally { b.disabled = false; b.textContent = 'Vérifier le SIRET'; }
+  };
   $('#sigEffacer').onclick = () => { sig.effacer(); $('#sigEtat').textContent = 'Signature effacée : appuie sur Enregistrer pour valider.'; };
   $('#sig').addEventListener('pointerup', () => { $('#sigEtat').textContent = 'Appuie sur Enregistrer pour garder cette signature.'; });
   $('#enreg').onclick = async () => {
@@ -723,7 +739,8 @@ function ecranCompte() {
     const im = formaterImmat($('#rvImmat').value);
     if (siret && !siretValide(siret)) { $('#msg').innerHTML = '<div class="alerte erreur">SIRET invalide (clé de contrôle).</div>'; return; }
     if ($('#rvImmat').value.trim() && !im.ok) { $('#msg').innerHTML = '<div class="alerte erreur">Immatriculation non reconnue (format AB-123-CD).</div>'; return; }
-    r.releve = { nom: $('#rvNom').value.trim(), societe: $('#rvSoc').value.trim(), siret, modele: $('#rvModele').value.trim(), immat: im.ok ? im.texte : '', cv: $('#rvCv').value.trim(), signature: sig.valeur() };
+    r.releve = { nom: $('#rvNom').value.trim(), societe: $('#rvSoc').value.trim(), siret, modele: $('#rvModele').value.trim(), immat: im.ok ? im.texte : '', cv: $('#rvCv').value.trim(), signature: sig.valeur(),
+      siretVerifie: !!(verifSiret && verifSiret.trouve && verifSiret.siret === siret && verifSiret.actif), siretVerif: verifSiret && verifSiret.siret === siret ? verifSiret : null };
     try {
       if (adr && (!r.domicile || r.domicile.adresse !== adr || r.domicile.lat == null)) {
         const g = await geocoder(adr);
