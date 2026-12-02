@@ -37,6 +37,7 @@ function aller(ecran, extra = {}) {
 
 document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => {
   etat.onglet = b.dataset.onglet;
+  if (b.dataset.onglet === 'ik') periodeIk = periodeMois(etat.mois); // même mois que l'onglet Courses
   aller(b.dataset.onglet, { brouillon: null });
 }));
 
@@ -646,7 +647,7 @@ async function ecranIk() {
     .sort((a, b) => a.d.localeCompare(b.d))
     .map((l) => `<tr><td>${dateFr(l.d)}</td><td>${l.t}</td><td class="n">${km(l.k)}</td></tr>`).join('')}
       ${r.kmBolt ? `<tr><td>—</td><td>Bolt (déclaré${p.type === 'semaine' ? ', part du mois' : ''})</td><td class="n">${km(r.kmBolt)}</td></tr>` : ''}
-      </tbody></table>` : '<div class="sm">Rien sur cette période.</div>'}
+      </tbody></table>` : `<div class="sm">Rien sur cette période. Utilise ‹ › pour changer de mois.${missions.some((c) => !c._frere && c.statut !== 'annulee' && (c.date || '') >= p.debut && (c.date || '') <= p.fin) ? ' Les courses des chauffeurs ne comptent pas dans tes IK.' : ''}</div>`}
       <div class="xs" style="margin-top:8px">Méthode : chaque mission d'assistance compte domicile → prise en charge, la course, puis dépose → domicile (distances routières). Uber : km des courses terminées de l'export. Bolt : km déclarés.</div></div>
     <div class="no-print"><button class="btn sec" id="csvIk">Exporter (tableur)</button><button class="btn" id="pdfIk">PDF / imprimer</button></div>`;
 
