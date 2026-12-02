@@ -1,7 +1,7 @@
 // Cache hors ligne : appli d'abord depuis le réseau (pour recevoir les mises à jour),
 // moteur de lecture (gros fichiers) depuis le cache.
-const CACHE = 'courses-v3';
-const APP = ['./', 'index.html', 'app.css', 'manifest.webmanifest', 'js/app.js', 'js/parse.js', 'js/calc.js', 'js/geo.js', 'js/store.js', 'js/ocr.js', 'js/ocrcore.js', 'js/config.js', 'icons/icon-192.png'];
+const CACHE = 'courses-v4';
+const APP = ['./', 'index.html', 'app.css', 'manifest.webmanifest', 'js/app.js', 'js/parse.js', 'js/calc.js', 'js/geo.js', 'js/store.js', 'js/ocr.js', 'js/ocrcore.js', 'js/config.js', 'js/ik.js', 'icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(APP)).then(() => self.skipWaiting()));

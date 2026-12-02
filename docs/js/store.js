@@ -238,3 +238,27 @@ export const courses = {
     for (const c of liste) await courses.ecrire(c);
   },
 };
+
+// ---------- Données IK (superviseur) ----------
+// Rangées à côté des réglages, dans espaces/{uid} (champ « ik ») : ajout seul, rien d'existant n'est modifié.
+// { uber: { 'AAAA-MM-JJ': km }, bolt: { 'AAAA-MM': km }, compteur: { 'AAAA-MM': { debut, fin } } }
+
+export const ik = {
+  async lire() {
+    if (session.role === 'superviseur') {
+      const e = await fb.getDoc(fb.doc(fb.db, 'espaces', session.uid));
+      return (e.exists() && e.data().ik) || {};
+    }
+    try { return JSON.parse(localStorage.getItem('ik') || '{}'); } catch { return {}; }
+  },
+  /** Fusionne un complément, ex. { uber: { '2027-01-05': 24.1 } } (les autres jours restent). */
+  async completer(patch) {
+    if (session.role === 'superviseur') {
+      await fb.setDoc(fb.doc(fb.db, 'espaces', session.uid), { ik: patch }, { merge: true });
+      return;
+    }
+    const d = await ik.lire();
+    for (const [k, v] of Object.entries(patch)) d[k] = { ...(d[k] || {}), ...v };
+    localStorage.setItem('ik', JSON.stringify(d));
+  },
+};

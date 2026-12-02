@@ -2,7 +2,8 @@
 import { analyser } from './parse.js';
 import { creneau, fraisApproche, montantChauffeur, kmIk, kmCourseRetenus, volOiseau } from './calc.js';
 import { geocoder, distanceRoute } from './geo.js';
-import { courses, reglages, enregistrerReglages, nouvelId, session, partage, demarrer, connexion, motDePasseOublie, deconnexion, ouvrirChauffeur, chauffeurs as gestionChauffeurs } from './store.js';
+import { importerUber, releve, periodeMois, periodeSemaine, decaler, TAUX_MENSUEL } from './ik.js';
+import { courses, reglages, enregistrerReglages, nouvelId, session, partage, demarrer, connexion, motDePasseOublie, deconnexion, ouvrirChauffeur, chauffeurs as gestionChauffeurs, ik as donneesIk } from './store.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const vue = $('#vue');
@@ -593,6 +594,103 @@ vue.addEventListener('click', (e) => {
   } else if (t.dataset.export) exporter(t.dataset.export).catch((err) => toast('Export impossible : ' + err.message));
 });
 
+// ---------- Indemnités kilométriques (superviseur) ----------
+
+let periodeIk = null;
+
+async function ecranIk() {
+  entete('Indemnités km');
+  $('#action').innerHTML = '';
+  const reg = reglages();
+  if (!periodeIk) periodeIk = periodeMois(aujourdhui().slice(0, 7));
+  const p = periodeIk;
+  const [toutes, donnees] = await Promise.all([courses.tout(), donneesIk.lire()]);
+  const missions = toutes.map((c) => ({ ...c, kmIk: deriver(c, reg).kmIk }));
+  const r = releve(p, missions, donnees);
+  const jours = Object.keys(donnees.uber || {}).sort();
+  const dateFr = (j) => new Date(j + 'T12:00').toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
+  const an = p.fin.slice(0, 4);
+  const cpt = (donnees.compteur || {})[p.cle] || {};
+  vue.innerHTML = `
+    <div class="rapport-entete"><h2 style="margin:0">Relevé kilométrique · ${esc(reg.frere)}</h2>
+      <div class="sm">Période : ${esc(p.libelle)} · Véhicule 5 CV · édité le ${new Date().toLocaleDateString('fr-FR')}</div></div>
+    <div class="seg no-print"><button data-per="mois" aria-pressed="${p.type === 'mois'}">Mois</button><button data-per="semaine" aria-pressed="${p.type === 'semaine'}">Semaine</button></div>
+    <div class="mois no-print"><button data-ikdec="-1" aria-label="Période précédente">‹</button><b>${esc(p.libelle)}</b><button data-ikdec="1" aria-label="Période suivante">›</button></div>
+    ${r.compteur && r.compteur.depasse ? `<div class="alerte erreur">Attention : ${km(r.total)} déclarés pour ${km(r.compteur.roules)} roulés au compteur. Vérifie avant de sortir le relevé.</div>` : ''}
+    <div class="card"><div class="row"><div><div class="xs">Km professionnels</div><div class="big">${km(r.total)}</div></div>
+      <div style="text-align:right"><div class="xs">IK (× ${String(TAUX_MENSUEL).replace('.', ',')})</div><div class="big">${eur(r.ikPeriode)}</div></div></div>
+      <div style="margin-top:8px">
+      <div class="kv"><span>Missions d'assistance (${r.missions.length})</span><span>${km(r.kmAssistance)}</span></div>
+      <div class="kv"><span>Uber (${r.uber.length} jour${r.uber.length > 1 ? 's' : ''})</span><span>${km(r.kmUber)}</span></div>
+      <div class="kv"><span>Bolt${p.type === 'semaine' ? ' (part du mois)' : ''}</span><span>${km(r.kmBolt)}</span></div>
+      ${r.compteur ? `<div class="kv"><span>Compteur : km roulés du mois</span><span>${km(r.compteur.roules)} · ${r.compteur.partPro} % pro</span></div>` : ''}</div></div>
+    <div class="card"><h2>Année ${esc(an)} au ${dateFr(p.fin)}</h2>
+      <div class="kv"><span>Km cumulés</span><span>${km(r.cumulKm)}</span></div>
+      <div class="kv"><span>IK annuelles au barème 5 CV</span><span>${eur(r.ikAnnuelleBareme)}</span></div>
+      <div class="xs" style="margin-top:4px">Chaque mois est calculé à ${String(TAUX_MENSUEL).replace('.', ',')} €/km (tranche au-delà de 20 000 km), puis régularisé en décembre sur le total réel.</div></div>
+    ${p.type === 'mois' ? `<div class="card no-print"><h2>Compléter le mois</h2>
+      <label class="f"><span>Km Bolt du mois (en attendant l'import de leur export)</span><input id="bolt" inputmode="decimal" value="${esc(String((donnees.bolt || {})[p.cle] ?? '').replace('.', ','))}"></label>
+      <div class="g2"><label class="f"><span>Compteur début de mois</span><input id="cptD" inputmode="numeric" value="${esc(cpt.debut ?? '')}"></label>
+      <label class="f"><span>Compteur fin de mois</span><input id="cptF" inputmode="numeric" value="${esc(cpt.fin ?? '')}"></label></div>
+      <div class="xs" style="margin:-4px 0 10px">Garde la photo du compteur : c'est ta preuve.</div>
+      <button class="btn sec" id="enregIk">Enregistrer</button></div>` : '<div class="xs no-print" style="margin:0 4px 12px">Bolt et compteur se saisissent dans la vue Mois.</div>'}
+    <div class="card no-print"><h2>Import Uber</h2>
+      <div class="sm" style="margin-bottom:10px">Fichier <b>driver_lifetime_trips.csv</b> de l'export de données Uber. Tu peux réimporter un export plus récent : les jours déjà présents sont remplacés, rien n'est compté deux fois.
+      ${jours.length ? `<br>Déjà importé : du ${new Date(jours[0] + 'T12:00').toLocaleDateString('fr-FR')} au ${new Date(jours[jours.length - 1] + 'T12:00').toLocaleDateString('fr-FR')}.` : ''}</div>
+      <label class="btn sec">Importer le fichier Uber<input type="file" accept=".csv,text/csv" id="fichierUber" hidden></label></div>
+    <div class="card"><h2>Détail</h2>
+      ${r.missions.length || r.uber.length ? `<table class="tbl"><thead><tr><th>Date</th><th>Source</th><th class="n">Km</th></tr></thead><tbody>
+      ${[...r.missions.map((m) => ({ d: m.date, t: `Assistance ${m.ref ? '· ' + m.ref : ''}<div class="xs">${esc(ville(m.depart))} → ${esc(ville(m.arrivee))}</div>`, k: m.km })),
+    ...r.uber.map((u) => ({ d: u.date, t: 'Uber (total du jour)', k: u.km }))]
+    .sort((a, b) => a.d.localeCompare(b.d))
+    .map((l) => `<tr><td>${dateFr(l.d)}</td><td>${l.t}</td><td class="n">${km(l.k)}</td></tr>`).join('')}
+      ${r.kmBolt ? `<tr><td>—</td><td>Bolt (déclaré${p.type === 'semaine' ? ', part du mois' : ''})</td><td class="n">${km(r.kmBolt)}</td></tr>` : ''}
+      </tbody></table>` : '<div class="sm">Rien sur cette période.</div>'}
+      <div class="xs" style="margin-top:8px">Méthode : chaque mission d'assistance compte domicile → prise en charge, la course, puis dépose → domicile (distances routières). Uber : km des courses terminées de l'export. Bolt : km déclarés.</div></div>
+    <div class="no-print"><button class="btn sec" id="csvIk">Exporter (tableur)</button><button class="btn" id="pdfIk">PDF / imprimer</button></div>`;
+
+  vue.querySelectorAll('[data-per]').forEach((b) => b.onclick = () => {
+    periodeIk = b.dataset.per === 'mois' ? periodeMois(p.debut.slice(0, 7)) : periodeSemaine(p.type === 'mois' && p.cle === aujourdhui().slice(0, 7) ? aujourdhui() : p.debut);
+    rendre();
+  });
+  vue.querySelectorAll('[data-ikdec]').forEach((b) => b.onclick = () => { periodeIk = decaler(p, Number(b.dataset.ikdec)); rendre(); });
+  if ($('#enregIk')) $('#enregIk').onclick = async () => {
+    const n = (s) => { const v = parseFloat(String(s).replace(/\s/g, '').replace(',', '.')); return Number.isNaN(v) ? null : v; };
+    const bolt = n($('#bolt').value), d = n($('#cptD').value), f = n($('#cptF').value);
+    if (d != null && f != null && f <= d) return toast('Le compteur de fin doit être plus grand que celui du début.');
+    const patch = {};
+    if (bolt != null) patch.bolt = { [p.cle]: bolt };
+    if (d != null || f != null) patch.compteur = { [p.cle]: { debut: d, fin: f } };
+    if (!Object.keys(patch).length) return toast('Rien à enregistrer.');
+    await donneesIk.completer(patch);
+    toast('Enregistré.'); rendre();
+  };
+  $('#fichierUber').onchange = async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    try {
+      const res = importerUber(await f.text());
+      if (!res.nb) throw new Error('aucune course terminée dans ce fichier');
+      await donneesIk.completer({ uber: res.parJour });
+      toast(`${res.nb} courses Uber importées (${Object.keys(res.parJour).length} jours).`);
+      rendre();
+    } catch (err) { toast('Import impossible : ' + err.message); }
+  };
+  $('#pdfIk').onclick = () => window.print();
+  $('#csvIk').onclick = () => {
+    const num = (x) => String(x ?? '').replace('.', ',');
+    const corps = [];
+    r.missions.forEach((m) => corps.push([m.date, 'Assistance', m.ref, m.depart, m.arrivee, num(m.km)]));
+    r.uber.forEach((u) => corps.push([u.date, 'Uber', '', '', '', num(u.km)]));
+    corps.sort((x, y) => x[0].localeCompare(y[0]));
+    const l = [['Date', 'Source', 'N° dossier', 'Départ', 'Arrivée', 'Km'], ...corps];
+    if (r.kmBolt) l.push([p.cle, 'Bolt (déclaré)', '', '', '', num(r.kmBolt)]);
+    l.push([], ['Total km', '', '', '', '', num(r.total)], [`IK (× ${num(TAUX_MENSUEL)})`, '', '', '', '', num(r.ikPeriode)]);
+    const csv = '\ufeff' + l.map((x) => x.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(';')).join('\r\n');
+    partager(`releve-ik-${p.cle}.csv`, csv, 'text/csv').catch((err) => toast('Export impossible : ' + err.message));
+  };
+}
+
 // ---------- Connexion ----------
 
 function ecranConnexion() {
@@ -644,7 +742,9 @@ function ecranCode() {
 function rendre() {
   if (session.role === 'deconnecte') return ecranConnexion();
   if (session.role === 'code') return ecranCode();
-  const f = { courses: ecranCourses, ajouter: ecranAjouter, fiche: ecranFiche, detail: ecranDetail, reglages: ecranReglages }[etat.ecran];
+  $('#ongletIk').hidden = estChauffeur();
+  if (etat.ecran === 'ik' && estChauffeur()) etat.ecran = 'courses';
+  const f = { courses: ecranCourses, ajouter: ecranAjouter, fiche: ecranFiche, detail: ecranDetail, reglages: ecranReglages, ik: ecranIk }[etat.ecran];
   Promise.resolve(f()).catch((e) => { vue.innerHTML = `<div class="alerte erreur">Erreur : ${esc(e.message)}</div>`; });
 }
 
