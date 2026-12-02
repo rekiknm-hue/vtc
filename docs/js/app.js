@@ -28,7 +28,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
-const VERSION = '3.0';
+const VERSION = '3.1';
 const SEUIL = 90; // px de glissement pour supprimer
 // Glisser une course : la supprime ; dans la liste des supprimées, la restaure.
 function activerGlissement(liste, restaurer = false) {
@@ -652,14 +652,17 @@ function padSignature(canvas, initiale) {
   const ctx = canvas.getContext('2d');
   ctx.scale(ratio, ratio); ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#111827';
   let vide = !initiale, dessin = false, modifie = false;
+  let verrou = !!initiale; // signature enregistrée : figée tant qu'on n'appuie pas sur « Modifier »
+  canvas.classList.toggle('verrou', verrou);
   if (initiale) { const img = new Image(); img.onload = () => ctx.drawImage(img, 0, 0, larg, haut); img.src = initiale; }
   const pos = (e) => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-  canvas.addEventListener('pointerdown', (e) => { dessin = true; canvas.setPointerCapture(e.pointerId); const [x, y] = pos(e); ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 0.1, y + 0.1); ctx.stroke(); vide = false; modifie = true; });
-  canvas.addEventListener('pointermove', (e) => { if (!dessin) return; const [x, y] = pos(e); ctx.lineTo(x, y); ctx.stroke(); });
+  canvas.addEventListener('pointerdown', (e) => { if (verrou) return; dessin = true; canvas.setPointerCapture(e.pointerId); const [x, y] = pos(e); ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 0.1, y + 0.1); ctx.stroke(); vide = false; modifie = true; });
+  canvas.addEventListener('pointermove', (e) => { if (verrou || !dessin) return; const [x, y] = pos(e); ctx.lineTo(x, y); ctx.stroke(); });
   const fin = () => { dessin = false; };
   canvas.addEventListener('pointerup', fin); canvas.addEventListener('pointercancel', fin);
   return {
     effacer() { ctx.clearRect(0, 0, larg, haut); vide = true; modifie = true; },
+    deverrouiller() { verrou = false; canvas.classList.remove('verrou'); },
     valeur() {
       if (vide) return '';
       if (!modifie) return initiale;
@@ -697,8 +700,9 @@ function ecranCompte() {
     <div class="card"><h2>Signature</h2>
       <div class="xs" style="margin:-2px 0 8px">Dessine-la avec le doigt : elle est reportée en bas du PDF des IK.</div>
       <canvas id="sig" class="sig" aria-label="Zone de signature"></canvas>
-      <div class="row" style="margin-top:6px"><span class="xs" id="sigEtat">${rv.signature ? 'Signature enregistrée.' : 'Pas encore de signature.'}</span>
-      <button class="btn lien" id="sigEffacer" style="width:auto;min-height:36px;padding:4px 8px">Effacer</button></div></div>
+      <div class="row" style="margin-top:6px"><span class="xs" id="sigEtat">${rv.signature ? 'Signature enregistrée (figée).' : 'Pas encore de signature.'}</span>
+      <span><button class="btn lien" id="sigModifier" style="width:auto;min-height:36px;padding:4px 8px" ${rv.signature ? '' : 'hidden'}>Modifier</button>
+      <button class="btn lien" id="sigEffacer" style="width:auto;min-height:36px;padding:4px 8px" ${rv.signature ? 'hidden' : ''}>Effacer</button></span></div></div>
     <div class="card"><h2>Frais d'approche des chauffeurs</h2>
       <label class="f"><span>Point « Nantes centre »</span><input id="centre" value="${esc(reg.centre.adresse)}" autocomplete="off" data-adresse></label>
       ${reg.centre.label ? `<div class="lbl">Trouvé : ${esc(reg.centre.label)}</div>` : ''}
@@ -720,7 +724,11 @@ function ecranCompte() {
   let verifSiret = rv.siretVerif || null;
   brancherRechercheSociete('rv', { societe: $('#rvSoc'), adresse: $('#rvAdrSoc'), res: $('#rvResSiret') }, (v) => { verifSiret = v; });
   $('#sigEffacer').onclick = () => { sig.effacer(); $('#sigEtat').textContent = 'Signature effacée : appuie sur Enregistrer pour valider.'; };
-  $('#sig').addEventListener('pointerup', () => { $('#sigEtat').textContent = 'Appuie sur Enregistrer pour garder cette signature.'; });
+  $('#sigModifier').onclick = () => {
+    sig.deverrouiller(); $('#sigModifier').hidden = true; $('#sigEffacer').hidden = false;
+    $('#sigEtat').textContent = 'Tu peux signer à nouveau (Effacer pour repartir de zéro).';
+  };
+  $('#sig').addEventListener('pointerup', () => { if (!$('#sig').classList.contains('verrou')) $('#sigEtat').textContent = 'Appuie sur Enregistrer pour garder cette signature.'; });
   $('#enreg').onclick = async () => {
     const r = reglages();
     const adr = $('#dom').value.trim();
