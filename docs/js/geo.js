@@ -43,6 +43,29 @@ export async function geocoder(adresse) {
   throw new Error("Service d'adresses injoignable (" + (derniere && derniere.message) + ')');
 }
 
+/**
+ * Propositions d'adresses pendant la frappe (autocomplétion de la Base Adresse Nationale).
+ * Renvoie jusqu'à 6 [{ label, lat, lon }] ; les coordonnées sont gardées pour le calcul des km.
+ */
+export async function suggestions(texte) {
+  const q = (texte || '').trim();
+  if (q.length < 4) return [];
+  const params = `q=${encodeURIComponent(q)}&limit=6&autocomplete=1&lat=${NANTES.lat}&lon=${NANTES.lon}`;
+  const urls = [
+    `https://data.geopf.fr/geocodage/search?${params}&index=address`,
+    `https://api-adresse.data.gouv.fr/search/?${params}`,
+  ];
+  for (const u of urls) {
+    try {
+      const j = await json(u);
+      const res = (j.features || []).map((f) => ({ label: f.properties.label, lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], score: 1 }));
+      res.forEach((x) => cache.set('g:' + x.label.toLowerCase(), x)); // une adresse choisie n'est plus recherchée
+      return res;
+    } catch { /* service suivant */ }
+  }
+  return [];
+}
+
 async function routeIgn(a, b) {
   const u = 'https://data.geopf.fr/navigation/itineraire?resource=bdtopo-osrm&profile=car&optimization=fastest'
     + `&start=${a.lon},${a.lat}&end=${b.lon},${b.lat}&distanceUnit=kilometer&timeUnit=minute&getSteps=false&getBbox=false`;

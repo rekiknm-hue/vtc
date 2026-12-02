@@ -44,3 +44,4 @@
 - IK par période = barème(cumul fin) − barème(cumul début) : le taux suit la tranche du cumul annuel, total des mois = barème officiel (décision Naïm 02/12 17h41). Remplace le taux fixe 0,427.
 - PDF IK : mise en page pro (bénéficiaire, société, SIRET, véhicule, détail aller/course/retour, calcul au barème, attestation signée) ; périodes Mois et Année (correction Naïm : pas de dates libres ni de semaine). Fiche superviseur (société, SIRET, véhicule, CV, immat) dans Compte.
 - Attestation du PDF IK : « Fait à » = ville du domicile du superviseur, « Le » = date de génération, signature dessinée au doigt dans la fiche superviseur (reglages.releve.signature, PNG 600×200).
+- Adresses (départ, arrivée, domicile, centre) : propositions pendant la frappe (BAN via IGN) ; « ✓ Adresse reconnue » au choix ; alerte avant enregistrement si une adresse est reconnue avec peu de certitude (non bloquant, pour garder les adresses lues sur les captures).

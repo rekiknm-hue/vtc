@@ -1,7 +1,7 @@
 // Écrans de l'appli : Courses (liste + ajout par le bouton +), IK, Chauffeurs, Compte ; fiche et détail d'une course.
 import { analyser } from './parse.js';
 import { creneau, fraisApproche, montantChauffeur, kmIk, kmCourseRetenus, kmArrondi, volOiseau } from './calc.js';
-import { geocoder, distanceRoute } from './geo.js';
+import { geocoder, distanceRoute, suggestions } from './geo.js';
 import { siretValide, chiffresSiret, formaterImmat, rechercherEntreprises } from './entreprise.js';
 import { importerUber, releve, periodeMois, periodeAnnee, decaler } from './ik.js';
 import { courses, reglages, enregistrerReglages, nouvelId, session, partage, demarrer, connexion, motDePasseOublie, deconnexion, ouvrirChauffeur, chauffeurs as gestionChauffeurs, ik as donneesIk, oublierLien } from './store.js';
@@ -28,7 +28,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
-const VERSION = '2.9';
+const VERSION = '3.0';
 const SEUIL = 90; // px de glissement pour supprimer
 // Glisser une course : la supprime ; dans la liste des supprimées, la restaure.
 function activerGlissement(liste, restaurer = false) {
@@ -316,9 +316,9 @@ function champsHtml(c, reg) {
       <label class="f${manque('date')}"><span>Date</span><input type="date" name="date" value="${esc(c.date)}"></label>
       <label class="f${manque('heure')}"><span>Heure de prise en charge</span><input type="time" name="heure" value="${esc(c.heure)}"></label>
     </div>
-    <label class="f${manque('depart')}"><span>Départ (prise en charge)</span><input name="depart" value="${esc(c.depart)}" autocomplete="off"></label>
+    <label class="f${manque('depart')}"><span>Départ (prise en charge)</span><input name="depart" value="${esc(c.depart)}" autocomplete="off" data-adresse placeholder="Tape l’adresse, puis choisis"></label>
     ${lbl(c.departTrouve, c.departScore)}
-    <label class="f${manque('arrivee')}"><span>Arrivée (dépose)</span><input name="arrivee" value="${esc(c.arrivee)}" autocomplete="off"></label>
+    <label class="f${manque('arrivee')}"><span>Arrivée (dépose)</span><input name="arrivee" value="${esc(c.arrivee)}" autocomplete="off" data-adresse placeholder="Tape l’adresse, puis choisis"></label>
     ${lbl(c.arriveeTrouvee, c.arriveeScore)}
     <div class="g2">
       <label class="f"><span>N° de dossier</span><input name="ref" value="${esc(c.ref)}" autocapitalize="characters"></label>
@@ -379,6 +379,8 @@ async function ecranFiche() {
       const ok = await calculer(c);
       if (!ok && !confirm('Les km n\'ont pas pu être calculés. Enregistrer quand même ?')) return;
     }
+    const douteuses = [['départ', c.departScore], ['arrivée', c.arriveeScore]].filter(([, sc]) => sc != null && sc < 0.6).map(([n]) => n);
+    if (douteuses.length && !confirm(`Adresse de ${douteuses.join(' et ')} reconnue avec peu de certitude. Vérifie-la (ou choisis-la dans la liste en retapant le début).\n\nEnregistrer quand même ?`)) return;
     delete c._manquants; delete c._calculPour;
     Object.assign(c, deriver(c, reg));
     c.creeLe = new Date().toISOString();
@@ -679,7 +681,7 @@ function ecranCompte() {
     <div class="sm" style="margin:4px 4px 8px">Fiche superviseur : ces informations figurent sur le PDF des IK.</div>
     <div class="card"><h2>Identité</h2>
       <label class="f"><span>Nom et prénom</span><input id="rvNom" value="${esc(rv.nom)}" autocapitalize="words" placeholder="ex. Rekik Merwan"></label>
-      <label class="f"><span>Adresse du domicile (départ et retour des missions)</span><input id="dom" value="${esc(reg.domicile ? reg.domicile.adresse : '')}" placeholder="n°, rue, code postal, ville"></label>
+      <label class="f"><span>Adresse du domicile (départ et retour des missions)</span><input id="dom" value="${esc(reg.domicile ? reg.domicile.adresse : '')}" autocomplete="off" data-adresse placeholder="n°, rue, code postal, ville"></label>
       ${reg.domicile && reg.domicile.label ? `<div class="lbl">Trouvé : ${esc(reg.domicile.label)}</div>` : ''}
       <label class="f"><span>Nom affiché pour tes courses dans la liste</span><input id="frere" value="${esc(reg.frere)}"></label></div>
     <div class="card"><h2>Société</h2>
@@ -698,7 +700,7 @@ function ecranCompte() {
       <div class="row" style="margin-top:6px"><span class="xs" id="sigEtat">${rv.signature ? 'Signature enregistrée.' : 'Pas encore de signature.'}</span>
       <button class="btn lien" id="sigEffacer" style="width:auto;min-height:36px;padding:4px 8px">Effacer</button></div></div>
     <div class="card"><h2>Frais d'approche des chauffeurs</h2>
-      <label class="f"><span>Point « Nantes centre »</span><input id="centre" value="${esc(reg.centre.adresse)}"></label>
+      <label class="f"><span>Point « Nantes centre »</span><input id="centre" value="${esc(reg.centre.adresse)}" autocomplete="off" data-adresse></label>
       ${reg.centre.label ? `<div class="lbl">Trouvé : ${esc(reg.centre.label)}</div>` : ''}
       <label class="f"><span>« Dans le périphérique » = à moins de … km du centre (vol d'oiseau)</span><input id="rayon" inputmode="decimal" value="${esc(String(reg.rayonPeriph).replace('.', ','))}"></label>
       <div class="xs">Le montant d'approche reste modifiable sur chaque course.</div></div>
@@ -798,6 +800,48 @@ async function exporter(type) {
 }
 
 // ---------- Événements communs ----------
+
+// ---------- Adresses : propositions pendant la frappe ----------
+
+let minuteurAdresse = null;
+function listeAdresses(input) {
+  const hote = input.closest('label') || input;
+  let l = hote.nextElementSibling;
+  if (!l || !l.classList.contains('liste-adr')) {
+    l = document.createElement('div'); l.className = 'liste-ent liste-adr'; l.hidden = true;
+    hote.after(l);
+  }
+  return l;
+}
+vue.addEventListener('input', (e) => {
+  const input = e.target;
+  if (!input.matches('[data-adresse]')) return;
+  input.dataset.choisie = '';
+  const ok = input.closest('label')?.querySelector('.adr-ok'); if (ok) ok.remove();
+  clearTimeout(minuteurAdresse);
+  const l = listeAdresses(input);
+  if (input.value.trim().length < 4) { l.hidden = true; return; }
+  minuteurAdresse = setTimeout(async () => {
+    const res = await suggestions(input.value).catch(() => []);
+    if (document.activeElement !== input) return;
+    if (!res.length) { l.innerHTML = '<div class="xs" style="padding:10px 12px">Aucune adresse trouvée : vérifie le numéro, la rue et la ville.</div>'; l.hidden = false; return; }
+    l.innerHTML = res.map((a, i) => `<button type="button" class="ent" data-adr="${i}">${esc(a.label)}</button>`).join('');
+    l.hidden = false;
+    l.querySelectorAll('[data-adr]').forEach((b) => b.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault(); // garde le clavier ouvert le temps du choix
+      input.value = res[Number(b.dataset.adr)].label; input.dataset.choisie = '1';
+      l.hidden = true;
+      const lab = input.closest('label');
+      if (lab && !lab.querySelector('.adr-ok')) lab.insertAdjacentHTML('beforeend', '<span class="adr-ok">✓ Adresse reconnue</span>');
+      lab?.classList.remove('manque');
+    }));
+  }, 250);
+});
+vue.addEventListener('focusout', (e) => {
+  if (!e.target.matches('[data-adresse]')) return;
+  const l = listeAdresses(e.target);
+  setTimeout(() => { l.hidden = true; }, 150);
+});
 
 vue.addEventListener('click', (e) => {
   if (e.target.closest('[data-ajout]')) return menuAjout();
