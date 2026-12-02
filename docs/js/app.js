@@ -17,9 +17,49 @@ const estChauffeur = () => session.role === 'chauffeur';
 
 let etat = { onglet: 'courses', ecran: 'courses', mois: aujourdhui().slice(0, 7), brouillon: null, idDetail: null };
 
+/** Message avec bouton « Annuler » pendant 5 secondes. */
+function toastAnnuler(msg, annuler) {
+  const t = $('#toast');
+  t.innerHTML = `<span>${esc(msg)}</span><button class="annuler">Annuler</button>`;
+  t.classList.add('on', 'actif');
+  t.querySelector('.annuler').onclick = () => { clearTimeout(toast.t); t.classList.remove('on', 'actif'); annuler(); };
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on', 'actif'), 5000);
+}
+
+/** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
+function activerGlissement(liste) {
+  vue.querySelectorAll('.it[data-detail]').forEach((el) => {
+    let x0 = null, y0 = 0, dx = 0, horizontal = null;
+    el.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; horizontal = null; el.style.transition = 'none'; }, { passive: true });
+    el.addEventListener('touchmove', (e) => {
+      if (x0 == null) return;
+      const mx = e.touches[0].clientX - x0, my = e.touches[0].clientY - y0;
+      if (horizontal == null && (Math.abs(mx) > 8 || Math.abs(my) > 8)) horizontal = Math.abs(mx) > Math.abs(my);
+      if (!horizontal) return;
+      dx = mx;
+      el.style.transform = `translateX(${dx}px)`;
+      el.style.background = Math.abs(dx) > 110 ? '#fee2e2' : '';
+    }, { passive: true });
+    el.addEventListener('touchend', async () => {
+      if (x0 == null) return;
+      x0 = null;
+      el.style.transition = 'transform .2s, opacity .2s';
+      if (!horizontal || Math.abs(dx) < 110) { el.style.transform = ''; el.style.background = ''; return; }
+      el.dataset.glisse = '1'; // évite d'ouvrir la course au relâchement
+      el.style.transform = `translateX(${dx > 0 ? '' : '-'}110%)`; el.style.opacity = '0';
+      const c = liste.find((x) => x.id === el.dataset.detail);
+      try {
+        await sauver(c, { supprimee: true });
+        toastAnnuler('Course supprimée.', async () => { await sauver(c, { supprimee: false }); rendre(); });
+        setTimeout(() => rendre(), 220);
+      } catch (err) { toast('Suppression impossible : ' + err.message); rendre(); }
+    });
+  });
+}
+
 function toast(msg) {
   const t = $('#toast');
-  t.textContent = msg; t.classList.add('on');
+  t.textContent = msg; t.classList.remove('actif'); t.classList.add('on');
   clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 2600);
 }
 
@@ -160,6 +200,7 @@ async function ecranCourses() {
   html += `<button class="btn sec" data-export="csv" style="margin-top:16px">Exporter le mois (tableur)</button>`;
   vue.innerHTML = html;
   if ($('#voirSuppr')) $('#voirSuppr').onclick = () => { etat.voirSupprimees = !etat.voirSupprimees; rendre(); };
+  if (!estChauffeur() && !etat.voirSupprimees) activerGlissement(mois);
 }
 
 function ville(adr) {
@@ -607,6 +648,7 @@ async function exporter(type) {
 vue.addEventListener('click', (e) => {
   const t = e.target.closest('[data-detail],[data-aller],[data-mois],[data-export]');
   if (!t) return;
+  if (t.dataset.glisse) return;
   if (t.dataset.detail) aller('detail', { idDetail: t.dataset.detail });
   else if (t.dataset.aller) { etat.onglet = t.dataset.aller; aller(t.dataset.aller); }
   else if (t.dataset.mois) {
