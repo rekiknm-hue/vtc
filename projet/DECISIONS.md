@@ -35,3 +35,7 @@
 | 02/12/2026 | Hébergement GitHub Pages (dossier `docs/`). V1 : données stockées dans le téléphone du frère + sauvegarde à exporter. Base en ligne ajoutée avec les comptes chauffeurs. | Claude |
 | 02/12/2026 | Données client : ni nom, ni téléphone, ni date de naissance, ni capture brute enregistrés. | Naïm |
 | 02/12/2026 | « Dans le périphérique » approché par un rayon autour du point « Nantes centre » (4,5 km par défaut, réglable) ; frais d'approche modifiables sur chaque course. DPR : km IK = aller-retour domicile ↔ prise en charge. | Claude, à confirmer par Naïm |
+
+## 02/12 17h : onglets
+- 4 onglets : Courses (ajout par le bouton +), IK, Chauffeurs, Compte. Les chauffeurs voient Courses et Compte.
+- Changement d’affichage uniquement : aucune donnée déplacée ni supprimée, base et règles inchangées.

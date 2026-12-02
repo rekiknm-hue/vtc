@@ -1,4 +1,4 @@
-// Écrans de l'appli : liste des courses, ajout (capture ou texte collé), fiche, détail, réglages.
+// Écrans de l'appli : Courses (liste + ajout par le bouton +), IK, Chauffeurs, Compte ; fiche et détail d'une course.
 import { analyser } from './parse.js';
 import { creneau, fraisApproche, montantChauffeur, kmIk, kmCourseRetenus, volOiseau } from './calc.js';
 import { geocoder, distanceRoute } from './geo.js';
@@ -27,6 +27,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
+const VERSION = '1.3';
 const SEUIL = 90; // px de glissement pour supprimer
 function activerGlissement(liste) {
   vue.querySelectorAll('.it[data-detail]').forEach((el) => {
@@ -109,7 +110,7 @@ function deriver(c, reg) {
 /** Géocode les adresses et calcule les distances par la route. Modifie c. */
 async function calculerTrajets(c, reg) {
   const avecDomicile = !estChauffeur() && (!c.chauffeur || c.chauffeur === reg.frere);
-  if (avecDomicile && (!reg.domicile || reg.domicile.lat == null)) throw new Error('Adresse du domicile à saisir dans Réglages.');
+  if (avecDomicile && (!reg.domicile || reg.domicile.lat == null)) throw new Error('Adresse du domicile à saisir dans l\'onglet Compte.');
   const [dep, arr] = await Promise.all([geocoder(c.depart), geocoder(c.arrivee)]);
   c.departTrouve = dep ? dep.label : null;
   c.arriveeTrouvee = arr ? arr.label : null;
@@ -139,6 +140,7 @@ async function ecranCourses() {
   entete('Courses');
   $('#action').innerHTML = '';
   const reg = reglages();
+  const n = rendu;
   const toutes = (await courses.tout()).sort((a, b) => (b.date + b.heure).localeCompare(a.date + a.heure));
   const duMois = toutes.filter((c) => (c.date || '').startsWith(etat.mois));
   const nbSuppr = duMois.filter((c) => c.supprimee).length;
@@ -161,7 +163,7 @@ async function ecranCourses() {
   }
 
   let html = `<div class="mois"><button data-mois="-1" aria-label="Mois précédent">‹</button><b>${esc(libMois)}</b><button data-mois="1" aria-label="Mois suivant">›</button></div>`;
-  if (!reg.domicile && !estChauffeur()) html += `<div class="alerte">Commence par saisir l'adresse du domicile dans <b>Réglages</b> : elle sert au calcul des km.</div>`;
+  if (!reg.domicile && !estChauffeur()) html += `<div class="alerte">Commence par saisir l'adresse du domicile dans l'onglet <b>Compte</b> : elle sert au calcul des km.</div>`;
   if (aConfirmer) html += `<div class="alerte">${aConfirmer} course${aConfirmer > 1 ? 's' : ''} à confirmer (km de course réels ou DPR).</div>`;
   const totalDu = Object.values(parChauffeur).reduce((t, x) => t + x.montant, 0);
   html += `<div class="card"><div class="row"><div>${estChauffeur()
@@ -175,7 +177,7 @@ async function ecranCourses() {
   html += `</div>`;
 
   if (!mois.length) {
-    html += `<div class="vide">Aucune course ce mois-ci.<br><br><button class="btn" data-aller="ajouter">Ajouter une course</button></div>`;
+    html += `<div class="vide">Aucune course ce mois-ci.<br><br><button class="btn" data-ajout>Ajouter une course</button></div>`;
   } else {
     let jourCourant = '';
     for (const c of mois) {
@@ -200,6 +202,8 @@ async function ecranCourses() {
     html += `<button class="btn lien" id="voirSuppr">${etat.voirSupprimees ? '‹ Revenir aux courses' : `Voir les courses supprimées (${nbSuppr})`}</button>`;
   }
   html += `<button class="btn sec" data-export="csv" style="margin-top:16px">Exporter le mois (tableur)</button>`;
+  if (!etat.voirSupprimees) html += `<button class="fab" data-ajout aria-label="Ajouter une course"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>`;
+  if (n !== rendu) return; // l'utilisateur a changé d'écran entre-temps
   vue.innerHTML = html;
   if ($('#voirSuppr')) $('#voirSuppr').onclick = () => { etat.voirSupprimees = !etat.voirSupprimees; rendre(); };
   if (!estChauffeur() && !etat.voirSupprimees) activerGlissement(mois);
@@ -212,24 +216,42 @@ function ville(adr) {
 
 // ---------- Ajouter : capture ou texte collé ----------
 
+// Le bouton « + » de la liste ouvre un petit menu : capture, SMS collé ou saisie à la main.
+function menuAjout() {
+  fermerMenu();
+  const m = document.createElement('div');
+  m.className = 'voile'; m.id = 'menuAjout';
+  m.innerHTML = `<div class="feuille" role="dialog" aria-label="Ajouter une course">
+    <div class="poignee"></div><h2>Nouvelle course</h2>
+    <label class="choix"><input type="file" accept="image/*" id="choixPhoto" hidden><span class="ico">📷</span><span><b>Capture d'écran</b><small>Fiche Comet ou SMS, lue dans le téléphone</small></span></label>
+    <button class="choix" id="choixSms"><span class="ico">💬</span><span><b>Coller le SMS</b><small>Copier le texte du SMS, puis le coller</small></span></button>
+    <button class="choix" id="choixManuel"><span class="ico">✏️</span><span><b>Saisie à la main</b><small>Remplir les champs soi-même</small></span></button>
+    <button class="btn sec" id="choixFermer" style="margin-top:6px">Fermer</button></div>`;
+  document.body.appendChild(m);
+  requestAnimationFrame(() => m.classList.add('on'));
+  m.addEventListener('click', (e) => { if (e.target === m) fermerMenu(); });
+  $('#choixFermer').onclick = fermerMenu;
+  $('#choixPhoto').onchange = (e) => { const f = e.target.files[0]; fermerMenu(); if (f) aller('ajouter', { fichier: f }); };
+  $('#choixSms').onclick = () => { fermerMenu(); aller('ajouter', { fichier: null }); setTimeout(() => $('#texte') && $('#texte').focus(), 50); };
+  $('#choixManuel').onclick = () => { fermerMenu(); ouvrirFiche({ source: 'Manuel', manquants: [] }); };
+}
+function fermerMenu() { const m = $('#menuAjout'); if (m) m.remove(); }
+
 function ecranAjouter() {
-  entete('Nouvelle course');
+  entete('Nouvelle course', () => aller('courses', { fichier: null }));
   $('#action').innerHTML = '';
+  const fichier = etat.fichier; etat.fichier = null;
   vue.innerHTML = `
-    <label class="drop"><input type="file" accept="image/*" id="fichier">
-      <b>Choisir une capture d'écran</b>Fiche Comet ou SMS d'assisteur. La lecture se fait dans le téléphone.</label>
-    <div class="card"><h2>Ou coller le texte du SMS</h2>
+    <div id="lecture"></div>
+    <div class="card"><h2>Coller le texte du SMS</h2>
       <textarea id="texte" placeholder="Appui long dans le SMS → Copier, puis coller ici"></textarea>
       <button class="btn" id="lireTexte" style="margin-top:10px">Lire le texte</button></div>
-    <button class="btn lien" id="manuel">Saisir à la main</button>
-    <div id="lecture"></div>`;
-  $('#fichier').addEventListener('change', async (e) => {
-    const f = e.target.files[0];
-    if (!f) return;
+    <label class="btn sec">Choisir une capture d'écran<input type="file" accept="image/*" id="fichier" hidden></label>
+    <button class="btn lien" id="manuel">Saisir à la main</button>`;
+  const lire = async (f) => {
     const zone = $('#lecture');
     zone.innerHTML = `<div class="card"><div class="sm" id="etape">Préparation de la lecture…</div><div class="prog"><i id="barre"></i></div>
       <div class="xs">La 1re lecture télécharge le moteur (≈ 5 Mo), ensuite c'est plus rapide.</div></div>`;
-    zone.scrollIntoView({ behavior: 'smooth' });
     try {
       const { lireCapture } = await import('./ocr.js');
       const texte = await lireCapture(f, (p) => {
@@ -240,7 +262,9 @@ function ecranAjouter() {
     } catch (err) {
       zone.innerHTML = `<div class="alerte erreur">Lecture impossible : ${esc(err.message)}. Essaie de coller le texte, ou saisis à la main.</div>`;
     }
-  });
+  };
+  $('#fichier').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) lire(f); });
+  if (fichier) lire(fichier);
   $('#lireTexte').onclick = () => {
     const t = $('#texte').value.trim();
     if (!t) return toast('Colle d\'abord le texte du SMS.');
@@ -320,7 +344,7 @@ function lireChamps(c) {
 async function ecranFiche() {
   const c = etat.brouillon;
   const reg = reglages();
-  entete('Vérifier la course', () => aller('ajouter', { brouillon: null }));
+  entete('Vérifier la course', () => aller('courses', { brouillon: null }));
   $('#action').innerHTML = '';
   const nbManq = (c._manquants || []).length;
   vue.innerHTML = `
@@ -386,7 +410,9 @@ const LIB = { supprimee: 'Supprimée', date: 'Date', heure: 'Heure', depart: 'D�
 
 async function ecranDetail() {
   const reg = reglages();
+  const n = rendu;
   const c = await courses.lire(etat.idDetail);
+  if (n !== rendu) return; // l'utilisateur a changé d'écran entre-temps
   if (!c) return aller('courses');
   entete('Course', () => { etat.onglet = 'courses'; aller('courses'); });
   $('#action').innerHTML = '';
@@ -494,20 +520,62 @@ async function sauver(c, nouv) {
   await courses.ecrire(c);
 }
 
-// ---------- Réglages ----------
+// ---------- Onglet Chauffeurs (superviseur) ----------
 
-function carteChauffeurs(reg) {
+function ecranChauffeurs() {
+  const reg = reglages();
+  entete('Chauffeurs');
+  $('#action').innerHTML = '';
   if (!partage) {
-    return `<div class="card"><h2>Chauffeurs</h2>
-      <label class="f"><span>Un nom par ligne</span><textarea id="chauffeurs" style="min-height:110px">${esc(reg.chauffeurs.join('\n'))}</textarea></label></div>`;
+    vue.innerHTML = `<div class="card"><h2>Chauffeurs</h2>
+      <label class="f"><span>Un nom par ligne</span><textarea id="chauffeurs" style="min-height:110px">${esc(reg.chauffeurs.join('\n'))}</textarea></label>
+      <button class="btn" id="enregCh">Enregistrer</button></div>`;
+    $('#enregCh').onclick = () => {
+      const r = reglages();
+      r.chauffeurs = $('#chauffeurs').value.split('\n').map((x) => x.trim()).filter(Boolean);
+      enregistrerReglages(r); toast('Chauffeurs enregistrés.');
+    };
+    return;
   }
-  const l = gestionChauffeurs.liste();
-  return `<div class="card"><h2>Chauffeurs</h2>
-    <div class="xs" style="margin-bottom:8px">Chaque chauffeur reçoit un lien et un code. Il ne voit que ses courses et ce qui lui est dû.</div>
-    ${l.map((ch) => `<div class="kv"><span><button class="btn lien" style="display:inline;width:auto;min-height:36px;padding:4px 0;text-align:left" data-fiche="${esc(ch.acces)}">${esc(ch.nom)} ›</button>${ch.actif ? '' : ' <span class="pill p-ann">désactivé</span>'}${ch.siret && !ch.siretVerifie ? ' <span class="pill p-todo">SIRET ?</span>' : ''}</span>
-      <span>${ch.actif ? `<button class="btn lien" style="display:inline;width:auto;min-height:36px;padding:4px 6px" data-lien="${esc(ch.acces)}">Envoyer le lien</button>` : ''}
-      <button class="btn lien" style="display:inline;width:auto;min-height:36px;padding:4px 6px;color:${ch.actif ? 'var(--org)' : 'var(--blue)'}" data-actif="${esc(ch.acces)}" data-v="${ch.actif ? '0' : '1'}">${ch.actif ? 'Désactiver' : 'Réactiver'}</button></span></div>`).join('')}
-    <div class="g2" style="margin-top:10px;grid-template-columns:1fr auto"><input id="nouveauCh" placeholder="Nom du chauffeur"><button class="btn" id="ajoutCh" style="width:auto;padding:0 16px">Ajouter</button></div></div>`;
+  const l = [...gestionChauffeurs.liste()].sort((a, b) => (b.actif - a.actif) || a.nom.localeCompare(b.nom, 'fr'));
+  const sousTitre = (ch) => {
+    const v = ch.vehicule || {}, so = ch.societe || {};
+    const bouts = [v.immat, v.modele, so.nom].filter(Boolean);
+    return bouts.length ? bouts.map(esc).join(' · ') : 'Fiche à compléter';
+  };
+  vue.innerHTML = `
+    <div class="card"><h2>Ajouter un chauffeur</h2>
+      <div class="g2" style="grid-template-columns:1fr auto"><input id="nouveauCh" placeholder="Prénom (ou prénom et nom)" autocapitalize="words">
+      <button class="btn" id="ajoutCh" style="width:auto;padding:0 18px">Ajouter</button></div>
+      <div class="xs" style="margin-top:8px">Chaque chauffeur reçoit un lien et un code. Il ne voit que ses courses et ce qui lui est dû.</div></div>
+    ${l.length ? '' : '<div class="vide">Aucun chauffeur pour l\'instant.</div>'}
+    ${l.map((ch) => `<div class="card ch${ch.actif ? '' : ' inactif'}">
+      <button class="ch-tete" data-fiche="${esc(ch.acces)}">
+        <span class="avatar">${esc((ch.prenom || ch.nom || '?').trim().charAt(0).toUpperCase())}</span>
+        <span class="grow"><b>${esc(ch.nom)}</b><span class="xs">${sousTitre(ch)}</span></span>
+        <span>${ch.actif ? (ch.siret && !ch.siretVerifie ? '<span class="pill p-todo">SIRET ?</span>' : '') : '<span class="pill p-ann">désactivé</span>'} ›</span>
+      </button>
+      <div class="ch-actions">
+        ${ch.actif ? `<button class="btn" data-lien="${esc(ch.acces)}">Envoyer le lien</button>` : ''}
+        <button class="btn ${ch.actif ? 'warn' : 'sec'}" data-actif="${esc(ch.acces)}" data-v="${ch.actif ? '0' : '1'}">${ch.actif ? 'Désactiver' : 'Réactiver'}</button>
+      </div></div>`).join('')}`;
+  $('#ajoutCh').onclick = async () => {
+    const nom = $('#nouveauCh').value.trim();
+    if (!nom) return toast('Saisis le nom du chauffeur.');
+    if (gestionChauffeurs.liste().some((x) => x.nom.toLowerCase() === nom.toLowerCase() && x.actif)) return toast('Ce chauffeur existe déjà.');
+    try {
+      const { lien, code } = await gestionChauffeurs.creer(nom);
+      toast(`${nom} ajouté. Complète sa fiche, puis envoie-lui son lien.`);
+      aller('ficheChauffeur', { acces: `${lien}-${code}` });
+    } catch (e) { toast('Erreur : ' + e.message); }
+  };
+  vue.querySelectorAll('[data-lien]').forEach((b) => b.onclick = () => envoyerLien(b.dataset.lien));
+  vue.querySelectorAll('[data-fiche]').forEach((b) => b.onclick = () => aller('ficheChauffeur', { acces: b.dataset.fiche }));
+  vue.querySelectorAll('[data-actif]').forEach((b) => b.onclick = async () => {
+    const activer = b.dataset.v === '1';
+    if (!activer && !confirm('Désactiver ce lien ? Le chauffeur ne pourra plus saisir de courses. Ses courses restent visibles.')) return;
+    await gestionChauffeurs.activer(b.dataset.actif, activer); rendre();
+  });
 }
 
 async function envoyerLien(acces) {
@@ -520,64 +588,50 @@ async function envoyerLien(acces) {
   try { await navigator.clipboard.writeText(texte); toast('Lien et code copiés.'); } catch { prompt('Copie ce texte :', texte); }
 }
 
-function ecranReglagesChauffeur() {
+// ---------- Onglet Compte ----------
+
+function ecranCompteChauffeur() {
   vue.innerHTML = `<div class="card"><h2>Mon accès</h2>
     <div class="kv"><span>Chauffeur</span><span>${esc(session.nom)}</span></div>
     <div class="xs" style="margin-top:6px">Tu vois uniquement tes courses et le montant qui t'est dû. Le superviseur voit aussi tes courses.</div></div>
-    <button class="btn sec" id="deco">Se déconnecter</button>`;
+    <button class="btn sec" id="deco">Se déconnecter</button>
+    <div class="xs" style="text-align:center;margin-top:12px">Version ${VERSION}</div>`;
   $('#deco').onclick = () => confirm('Se déconnecter ? Il faudra le lien et le code pour revenir.') && deconnexion();
 }
 
-function ecranReglages() {
+function ecranCompte() {
   const reg = reglages();
-  entete('Réglages');
+  entete('Compte');
   $('#action').innerHTML = '';
-  if (estChauffeur()) return ecranReglagesChauffeur();
+  if (estChauffeur()) return ecranCompteChauffeur();
   vue.innerHTML = `
-    <div class="card"><h2>Domicile (départ et retour des IK)</h2>
-      <label class="f"><span>Adresse du domicile</span><input id="dom" value="${esc(reg.domicile ? reg.domicile.adresse : '')}" placeholder="n°, rue, code postal, ville"></label>
+    ${partage ? `<div class="card"><h2>Connexion</h2><div class="kv"><span>Compte</span><span>${esc(session.email)}</span></div></div>` : ''}
+    <div class="card"><h2>Mes infos (IK)</h2>
+      <label class="f"><span>Adresse du domicile (départ et retour des missions)</span><input id="dom" value="${esc(reg.domicile ? reg.domicile.adresse : '')}" placeholder="n°, rue, code postal, ville"></label>
       ${reg.domicile && reg.domicile.label ? `<div class="lbl">Trouvé : ${esc(reg.domicile.label)}</div>` : ''}
-      <label class="f"><span>Nom affiché pour tes courses (IK)</span><input id="frere" value="${esc(reg.frere)}"></label></div>
-    ${carteChauffeurs(reg)}
-    <div class="card"><h2>Frais d'approche</h2>
+      <label class="f"><span>Nom affiché pour tes courses</span><input id="frere" value="${esc(reg.frere)}"></label></div>
+    <div class="card"><h2>Frais d'approche des chauffeurs</h2>
       <label class="f"><span>Point « Nantes centre »</span><input id="centre" value="${esc(reg.centre.adresse)}"></label>
       ${reg.centre.label ? `<div class="lbl">Trouvé : ${esc(reg.centre.label)}</div>` : ''}
       <label class="f"><span>« Dans le périphérique » = à moins de … km du centre (vol d'oiseau)</span><input id="rayon" inputmode="decimal" value="${esc(String(reg.rayonPeriph).replace('.', ','))}"></label>
       <div class="xs">Le montant d'approche reste modifiable sur chaque course.</div></div>
-    <div class="card"><h2>Avancé</h2>
-      <label class="f"><span>Clé OpenRouteService (facultatif, secours des itinéraires)</span><input id="ors" value="${esc(reg.cleOrs)}" autocomplete="off" spellcheck="false"></label></div>
+    <details class="card"><summary><h2 style="display:inline">Avancé</h2></summary>
+      <label class="f" style="margin-top:10px"><span>Clé OpenRouteService (facultatif, secours des itinéraires)</span><input id="ors" value="${esc(reg.cleOrs)}" autocomplete="off" spellcheck="false"></label></details>
     <div id="msg"></div>
-    <button class="btn" id="enreg">Enregistrer les réglages</button>
+    <button class="btn" id="enreg">Enregistrer</button>
     <div class="card" style="margin-top:16px"><h2>Sauvegarde</h2>
-      <div class="sm" style="margin-bottom:10px">Les courses sont gardées dans ce téléphone. Fais une sauvegarde chaque semaine (Fichiers ou Google Drive).
+      <div class="sm" style="margin-bottom:10px">${partage ? 'Les courses sont gardées en ligne. Une copie de temps en temps (Fichiers ou Google Drive) reste prudente.' : 'Les courses sont gardées dans ce téléphone. Fais une sauvegarde chaque semaine (Fichiers ou Google Drive).'}
       ${reg.derniereSauvegarde ? `<br>Dernière : ${new Date(reg.derniereSauvegarde).toLocaleDateString('fr-FR')}` : ''}</div>
       <button class="btn sec" data-export="json">Sauvegarder toutes les courses</button>
       <label class="btn sec" style="margin-top:10px">Restaurer une sauvegarde<input type="file" accept="application/json,.json" id="restaurer" hidden></label></div>
-    ${partage ? `<div class="card" style="margin-top:16px"><h2>Compte</h2><div class="kv"><span>Connecté</span><span>${esc(session.email)}</span></div>
-      <button class="btn sec" id="deco" style="margin-top:8px">Se déconnecter</button></div>` : ''}
-    <div class="xs" style="text-align:center;margin-top:12px">Version 1.2 (glisser) · ${partage ? 'base partagée' : 'données sur ce téléphone uniquement'}</div>`;
-  if (partage) {
-    $('#deco').onclick = () => confirm('Se déconnecter ?') && deconnexion();
-    $('#ajoutCh').onclick = async () => {
-      const nom = $('#nouveauCh').value.trim();
-      if (!nom) return toast('Saisis le nom du chauffeur.');
-      if (gestionChauffeurs.liste().some((x) => x.nom.toLowerCase() === nom.toLowerCase() && x.actif)) return toast('Ce chauffeur existe déjà.');
-      try { await gestionChauffeurs.creer(nom); toast(`${nom} ajouté. Envoie-lui son lien.`); rendre(); } catch (e) { toast('Erreur : ' + e.message); }
-    };
-    vue.querySelectorAll('[data-lien]').forEach((b) => b.onclick = () => envoyerLien(b.dataset.lien));
-    vue.querySelectorAll('[data-fiche]').forEach((b) => b.onclick = () => aller('ficheChauffeur', { acces: b.dataset.fiche }));
-    vue.querySelectorAll('[data-actif]').forEach((b) => b.onclick = async () => {
-      const activer = b.dataset.v === '1';
-      if (!activer && !confirm('Désactiver ce lien ? Le chauffeur ne pourra plus saisir de courses. Ses courses restent visibles.')) return;
-      await gestionChauffeurs.activer(b.dataset.actif, activer); rendre();
-    });
-  }
+    ${partage ? '<button class="btn warn" id="deco" style="margin-top:4px">Se déconnecter</button>' : ''}
+    <div class="xs" style="text-align:center;margin-top:12px">Version ${VERSION} · ${partage ? 'base partagée' : 'données sur ce téléphone uniquement'}</div>`;
+  if (partage) $('#deco').onclick = () => confirm('Se déconnecter ?') && deconnexion();
   $('#enreg').onclick = async () => {
     const r = reglages();
     const adr = $('#dom').value.trim();
     const cen = $('#centre').value.trim();
     r.frere = $('#frere').value.trim() || 'Moi';
-    if ($('#chauffeurs')) r.chauffeurs = $('#chauffeurs').value.split('\n').map((s) => s.trim()).filter(Boolean);
     r.rayonPeriph = parseFloat($('#rayon').value.replace(',', '.')) || 4.5;
     r.cleOrs = $('#ors').value.trim();
     try {
@@ -592,7 +646,7 @@ function ecranReglages() {
         r.centre = { adresse: cen, ...g };
       }
       enregistrerReglages(r);
-      toast('Réglages enregistrés.');
+      toast('Enregistré.');
       rendre();
     } catch (e) {
       $('#msg').innerHTML = `<div class="alerte erreur">${esc(e.message)}</div>`;
@@ -648,6 +702,7 @@ async function exporter(type) {
 // ---------- Événements communs ----------
 
 vue.addEventListener('click', (e) => {
+  if (e.target.closest('[data-ajout]')) return menuAjout();
   const t = e.target.closest('[data-detail],[data-aller],[data-mois],[data-export]');
   if (!t) return;
   if (t.dataset.glisse) return;
@@ -664,8 +719,8 @@ vue.addEventListener('click', (e) => {
 
 function ecranFicheChauffeur() {
   const ch = gestionChauffeurs.liste().find((x) => x.acces === etat.acces);
-  if (!ch) return aller('reglages');
-  entete('Fiche chauffeur', () => aller('reglages'));
+  if (!ch) return aller('chauffeurs');
+  entete('Fiche chauffeur', () => aller('chauffeurs'));
   $('#action').innerHTML = '';
   const v = ch.vehicule || {}, so = ch.societe || {};
   const verif = ch.siretVerif;
@@ -722,7 +777,7 @@ function ecranFicheChauffeur() {
     try {
       await gestionChauffeurs.maj(ch.acces, champs);
       toast('Fiche enregistrée.');
-      aller('reglages');
+      aller('chauffeurs');
     } catch (e) { $('#msg').innerHTML = `<div class="alerte erreur">${esc(e.message)}</div>`; }
   };
 }
@@ -745,7 +800,9 @@ async function ecranIk() {
   const reg = reglages();
   if (!periodeIk) periodeIk = periodeMois(aujourdhui().slice(0, 7));
   const p = periodeIk;
+  const n = rendu;
   const [toutes, donnees] = await Promise.all([courses.tout(), donneesIk.lire()]);
+  if (n !== rendu) return; // l'utilisateur a changé d'écran entre-temps
   const missions = toutes.map((c) => ({ ...c, kmIk: deriver(c, reg).kmIk }));
   const r = releve(p, missions, donnees);
   const jours = Object.keys(donnees.uber || {}).sort();
@@ -890,12 +947,16 @@ function ecranCode() {
   };
 }
 
+let rendu = 0; // numéro du dernier affichage demandé
 function rendre() {
+  rendu++;
   if (session.role === 'deconnecte') return ecranConnexion();
   if (session.role === 'code') return ecranCode();
   $('#ongletIk').hidden = estChauffeur();
-  if (etat.ecran === 'ik' && estChauffeur()) etat.ecran = 'courses';
-  const f = { courses: ecranCourses, ajouter: ecranAjouter, fiche: ecranFiche, detail: ecranDetail, reglages: ecranReglages, ik: ecranIk, ficheChauffeur: ecranFicheChauffeur }[etat.ecran];
+  $('#ongletChauffeurs').hidden = estChauffeur();
+  if (['ik', 'chauffeurs', 'ficheChauffeur'].includes(etat.ecran) && estChauffeur()) etat.ecran = etat.onglet = 'courses';
+  if (etat.ecran !== 'courses') fermerMenu();
+  const f = { courses: ecranCourses, ajouter: ecranAjouter, fiche: ecranFiche, detail: ecranDetail, compte: ecranCompte, chauffeurs: ecranChauffeurs, ik: ecranIk, ficheChauffeur: ecranFicheChauffeur }[etat.ecran];
   Promise.resolve(f()).catch((e) => { vue.innerHTML = `<div class="alerte erreur">Erreur : ${esc(e.message)}</div>`; });
 }
 
