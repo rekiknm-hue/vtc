@@ -1,51 +1,17 @@
-// Stockage sur le téléphone (IndexedDB) + réglages (localStorage).
-// V1 : les données restent sur le téléphone du frère, avec une sauvegarde à exporter.
-// Les comptes chauffeurs (semaine suivante) passeront par une base en ligne :
-// tout l'accès aux données passe par ce fichier pour pouvoir le remplacer sans toucher aux écrans.
+// Accès aux données. Deux modes :
+//  - « téléphone seul » (pas de base configurée) : IndexedDB + réglages en localStorage ;
+//  - « base partagée » (Firebase) : le superviseur (le frère) voit tout, chaque chauffeur ne voit que ses courses.
+// Tous les écrans passent par ce fichier.
+import { FIREBASE, EMULATEUR } from './config.js';
 
-const DB = 'releve-courses', VERSION = 1, T = 'courses';
-let dbp;
-
-function db() {
-  if (!dbp) {
-    dbp = new Promise((ok, ko) => {
-      const r = indexedDB.open(DB, VERSION);
-      r.onupgradeneeded = () => r.result.createObjectStore(T, { keyPath: 'id' });
-      r.onsuccess = () => ok(r.result);
-      r.onerror = () => ko(r.error);
-    });
-    // demande à Safari / Chrome de ne pas effacer les données en cas de manque de place
-    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-  }
-  return dbp;
-}
-
-async function tx(mode, f) {
-  const d = await db();
-  return new Promise((ok, ko) => {
-    const t = d.transaction(T, mode);
-    const res = f(t.objectStore(T));
-    t.oncomplete = () => ok(res && 'result' in res ? res.result : res);
-    t.onerror = () => ko(t.error);
-  });
-}
-
-export const courses = {
-  tout: () => tx('readonly', (s) => s.getAll()),
-  lire: (id) => tx('readonly', (s) => s.get(id)),
-  ecrire: (c) => tx('readwrite', (s) => s.put(c)),
-  remplacerTout: async (liste) => {
-    await tx('readwrite', (s) => s.clear());
-    for (const c of liste) await courses.ecrire(c);
-  },
-};
+// ---------- Réglages (copie locale, synchronisée avec la base en mode partagé) ----------
 
 const DEFAUTS = {
   domicile: null,          // { adresse, label, lat, lon }
   centre: { adresse: 'Place Royale, 44000 Nantes' }, // point « Nantes centre » (H4, à confirmer)
   rayonPeriph: 4.5,        // km à vol d'oiseau depuis le centre = « dans le périphérique »
   frere: 'Moi',            // nom affiché pour les courses du frère (seules à compter dans les IK)
-  chauffeurs: [],          // autres chauffeurs
+  chauffeurs: [],          // mode téléphone seul : noms des chauffeurs
   cleOrs: '',              // facultatif : clé OpenRouteService (repli des itinéraires)
   derniereSauvegarde: null,
 };
@@ -57,8 +23,218 @@ export function reglages() {
 
 export function enregistrerReglages(r) {
   localStorage.setItem('reglages', JSON.stringify(r));
+  if (session.role === 'superviseur') {
+    const { cleOrs, derniereSauvegarde, ...partage } = r;
+    fb.setDoc(fb.doc(fb.db, 'espaces', session.uid), { reglages: partage }, { merge: true }).catch(() => {});
+    // les chauffeurs ont besoin du point « centre » et du rayon pour les frais d'approche
+    for (const ch of session.chauffeurs || []) {
+      if (ch.centre?.lat !== r.centre?.lat || ch.rayonPeriph !== r.rayonPeriph) {
+        fb.setDoc(fb.doc(fb.db, 'chauffeurs', ch.acces), { centre: r.centre, rayonPeriph: r.rayonPeriph, frere: r.frere }, { merge: true }).catch(() => {});
+      }
+    }
+  }
 }
 
 export function nouvelId() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 }
+
+function secret(n = 20) {
+  const a = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const r = crypto.getRandomValues(new Uint8Array(n));
+  return Array.from(r, (x) => a[x % a.length]).join('');
+}
+
+// ---------- Session ----------
+
+/** role : 'local' (téléphone seul) | 'superviseur' | 'chauffeur' | 'deconnecte' */
+export const session = { role: 'local', uid: null, email: null, acces: null, nom: null, chauffeurs: [] };
+export const partage = !!FIREBASE || EMULATEUR;
+let fb = null;
+
+async function chargerFirebase() {
+  if (fb) return fb;
+  const m = await import('../vendor/firebase.js');
+  const app = m.initializeApp(FIREBASE || { apiKey: 'demo', projectId: 'demo-releve', authDomain: 'localhost' });
+  const auth = m.getAuth(app);
+  let db;
+  try {
+    db = m.initializeFirestore(app, { localCache: m.persistentLocalCache({ tabManager: m.persistentSingleTabManager() }) });
+  } catch { db = m.initializeFirestore(app, {}); }
+  if (EMULATEUR) {
+    m.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+    m.connectFirestoreEmulator(db, '127.0.0.1', 8080);
+  }
+  fb = { ...m, auth, db };
+  return fb;
+}
+
+/** Attend l'état de connexion au démarrage. Renvoie la session. */
+export async function demarrer() {
+  if (!FIREBASE && !EMULATEUR) { session.role = 'local'; return session; }
+  await chargerFirebase();
+  const lien = new URLSearchParams(location.hash.slice(1)).get('c');
+  if (lien) localStorage.setItem('lienChauffeur', lien);
+  const user = await new Promise((ok) => { const off = fb.onAuthStateChanged(fb.auth, (u) => { off(); ok(u); }); });
+  const lienMemo = localStorage.getItem('lienChauffeur');
+  if (user && !user.isAnonymous) { await ouvrirSuperviseur(user); return session; }
+  if (lienMemo) {
+    const code = localStorage.getItem('codeChauffeur');
+    if (code) { try { await ouvrirChauffeur(lienMemo, code); return session; } catch { /* code à redemander */ } }
+    session.role = 'code';
+    return session;
+  }
+  session.role = 'deconnecte';
+  return session;
+}
+
+async function ouvrirSuperviseur(user) {
+  Object.assign(session, { role: 'superviseur', uid: user.uid, email: user.email, acces: null, nom: null });
+  localStorage.removeItem('lienChauffeur');
+  const e = await fb.getDoc(fb.doc(fb.db, 'espaces', user.uid)).catch(() => null);
+  if (e && e.exists() && e.data().reglages) {
+    const locales = reglages();
+    localStorage.setItem('reglages', JSON.stringify({ ...locales, ...e.data().reglages }));
+  }
+  await chargerChauffeurs();
+}
+
+async function chargerChauffeurs() {
+  const q = fb.query(fb.collection(fb.db, 'chauffeurs'), fb.where('owner', '==', session.uid));
+  const s = await fb.getDocs(q);
+  session.chauffeurs = s.docs.map((d) => ({ acces: d.id, ...d.data() })).sort((a, b) => a.nom.localeCompare(b.nom));
+}
+
+export async function connexion(email, mdp, creer) {
+  await chargerFirebase();
+  const f = creer ? fb.createUserWithEmailAndPassword : fb.signInWithEmailAndPassword;
+  const cred = await f(fb.auth, email.trim(), mdp);
+  await ouvrirSuperviseur(cred.user);
+}
+
+export async function motDePasseOublie(email) {
+  await chargerFirebase();
+  await fb.sendPasswordResetEmail(fb.auth, email.trim());
+}
+
+export async function deconnexion() {
+  await fb.signOut(fb.auth);
+  localStorage.removeItem('codeChauffeur');
+  localStorage.removeItem('lienChauffeur');
+  location.hash = '';
+  location.reload();
+}
+
+/** Chauffeur : lien secret + code à 4 chiffres. */
+export async function ouvrirChauffeur(lien, code) {
+  await chargerFirebase();
+  if (!fb.auth.currentUser) await fb.signInAnonymously(fb.auth);
+  const acces = `${lien}-${code}`;
+  const d = await fb.getDoc(fb.doc(fb.db, 'chauffeurs', acces));
+  if (!d.exists()) throw new Error('Code incorrect.');
+  const f = d.data();
+  if (!f.actif) throw new Error('Ce lien a été désactivé. Demande un nouveau lien.');
+  Object.assign(session, { role: 'chauffeur', uid: fb.auth.currentUser.uid, acces, nom: f.nom, owner: f.owner, chauffeurs: [] });
+  localStorage.setItem('codeChauffeur', code);
+  localStorage.setItem('reglages', JSON.stringify({ ...reglages(), centre: f.centre || DEFAUTS.centre, rayonPeriph: f.rayonPeriph || DEFAUTS.rayonPeriph, frere: f.frere || 'Moi', domicile: null }));
+  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+}
+
+// ---------- Chauffeurs (superviseur) ----------
+
+export const chauffeurs = {
+  liste: () => session.chauffeurs,
+  async creer(nom) {
+    const r = reglages();
+    const lien = secret(), code = String(crypto.getRandomValues(new Uint16Array(1))[0] % 10000).padStart(4, '0');
+    const fiche = { owner: session.uid, nom: nom.trim(), actif: true, creeLe: new Date().toISOString(), centre: r.centre, rayonPeriph: r.rayonPeriph, frere: r.frere };
+    await fb.setDoc(fb.doc(fb.db, 'chauffeurs', `${lien}-${code}`), fiche);
+    await chargerChauffeurs();
+    return { lien, code };
+  },
+  async activer(acces, actif) {
+    await fb.setDoc(fb.doc(fb.db, 'chauffeurs', acces), { actif }, { merge: true });
+    await chargerChauffeurs();
+  },
+  lienDe(acces) {
+    const [lien, code] = acces.split('-');
+    return { url: `${location.origin}${location.pathname}#c=${lien}`, code };
+  },
+};
+
+// ---------- Courses ----------
+
+const DB = 'releve-courses', VERSION = 1, T = 'courses';
+let dbp;
+
+function idb() {
+  if (!dbp) {
+    dbp = new Promise((ok, ko) => {
+      const r = indexedDB.open(DB, VERSION);
+      r.onupgradeneeded = () => r.result.createObjectStore(T, { keyPath: 'id' });
+      r.onsuccess = () => ok(r.result);
+      r.onerror = () => ko(r.error);
+    });
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  }
+  return dbp;
+}
+
+async function tx(mode, f) {
+  const d = await idb();
+  return new Promise((ok, ko) => {
+    const t = d.transaction(T, mode);
+    const res = f(t.objectStore(T));
+    t.oncomplete = () => ok(res && 'result' in res ? res.result : res);
+    t.onerror = () => ko(t.error);
+  });
+}
+
+const chemins = new Map(); // id → chemin de la collection dans la base partagée
+
+/** Collection où ranger une course selon son chauffeur. */
+function collectionPour(c) {
+  if (session.role === 'chauffeur') return `chauffeurs/${session.acces}/courses`;
+  const r = reglages();
+  const ch = session.chauffeurs.find((x) => x.nom === c.chauffeur && c.chauffeur !== r.frere);
+  return ch ? `chauffeurs/${ch.acces}/courses` : `espaces/${session.uid}/courses`;
+}
+
+const propre = (c) => JSON.parse(JSON.stringify(c, (k, v) => (k.startsWith('_') || v === undefined ? undefined : v)));
+
+export const courses = {
+  async tout() {
+    if (session.role === 'local') return tx('readonly', (s) => s.getAll());
+    const cols = session.role === 'chauffeur'
+      ? [`chauffeurs/${session.acces}/courses`]
+      : [`espaces/${session.uid}/courses`, ...session.chauffeurs.map((c) => `chauffeurs/${c.acces}/courses`)];
+    const res = [];
+    await Promise.all(cols.map(async (col) => {
+      const s = await fb.getDocs(fb.collection(fb.db, col));
+      s.forEach((d) => { chemins.set(d.id, col); res.push(d.data()); });
+    }));
+    return res;
+  },
+  async lire(id) {
+    if (session.role === 'local') return tx('readonly', (s) => s.get(id));
+    if (!chemins.has(id)) await courses.tout();
+    const col = chemins.get(id);
+    if (!col) return null;
+    const d = await fb.getDoc(fb.doc(fb.db, col, id));
+    return d.exists() ? d.data() : null;
+  },
+  async ecrire(c) {
+    if (session.role === 'local') return tx('readwrite', (s) => s.put(c));
+    const owner = session.role === 'chauffeur' ? session.owner : session.uid;
+    const col = collectionPour(c);
+    const ancien = chemins.get(c.id);
+    await fb.setDoc(fb.doc(fb.db, col, c.id), propre({ ...c, owner }));
+    // changement de chauffeur : la course change de dossier (son historique la suit)
+    if (ancien && ancien !== col) await fb.deleteDoc(fb.doc(fb.db, ancien, c.id));
+    chemins.set(c.id, col);
+  },
+  /** Restauration d'une sauvegarde : ajoute ou remplace, n'efface rien. */
+  async importer(liste) {
+    for (const c of liste) await courses.ecrire(c);
+  },
+};

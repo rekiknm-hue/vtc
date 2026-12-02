@@ -1,0 +1,46 @@
+rules_version = '2';
+// Règles d'accès de la base (à coller dans Firebase : Firestore Database → Règles → Publier).
+//
+// - espaces/{uid}               : réglages du superviseur (le frère). Lui seul.
+// - espaces/{uid}/courses/{id}  : ses propres courses (km IK). Lui seul.
+// - chauffeurs/{acces}          : fiche d'un chauffeur. {acces} = secret du lien + "-" + code à 4 chiffres.
+//                                 Lisible seulement par qui connaît l'identifiant exact (lien + code) ;
+//                                 jamais listable par un chauffeur.
+// - chauffeurs/{acces}/courses/{id} : courses du chauffeur. Le chauffeur (lien + code, accès actif)
+//                                 et le superviseur.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function connecte() { return request.auth != null; }
+    function superviseur() { return connecte() && request.auth.token.firebase.sign_in_provider == 'password'; }
+
+    match /espaces/{uid} {
+      allow read, write: if superviseur() && request.auth.uid == uid;
+      match /courses/{id} {
+        allow read, write: if superviseur() && request.auth.uid == uid;
+      }
+    }
+
+    match /chauffeurs/{acces} {
+      function fiche() { return get(/databases/$(database)/documents/chauffeurs/$(acces)).data; }
+      // le chauffeur lit sa fiche (il connaît l'identifiant exact)
+      allow get: if connecte();
+      // le superviseur liste et gère ses chauffeurs
+      allow list: if superviseur() && resource.data.owner == request.auth.uid;
+      allow create: if superviseur() && request.resource.data.owner == request.auth.uid;
+      allow update: if superviseur() && resource.data.owner == request.auth.uid
+        && request.resource.data.owner == request.auth.uid;
+      allow delete: if superviseur() && resource.data.owner == request.auth.uid;
+
+      match /courses/{id} {
+        allow read: if connecte() && (
+          fiche().owner == request.auth.uid
+          || fiche().actif == true);
+        allow create, update: if connecte()
+          && request.resource.data.owner == fiche().owner
+          && (fiche().owner == request.auth.uid || fiche().actif == true);
+        // rien ne s'efface : seul le superviseur peut déplacer une course (changement de chauffeur)
+        allow delete: if superviseur() && fiche().owner == request.auth.uid;
+      }
+    }
+  }
+}

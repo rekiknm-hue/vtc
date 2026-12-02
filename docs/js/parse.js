@@ -226,7 +226,11 @@ function trouverLieux(lignes) {
  * Renvoie { source, ref, assisteur, date, heure, depart, arrivee, passagers, kmIndicatif, manquants }.
  */
 export function analyser(brut) {
-  const texte = (brut || '').normalize('NFC');
+  const texte = (brut || '').normalize('NFC')
+    // message transféré par WhatsApp : « [14:02, 02/12/2026] Nom: » n'est pas la date de la course
+    .replace(/^\s*\[\d{1,2}:\d{2}(?::\d{2})?,\s*\d{1,2}\/\d{1,2}\/\d{2,4}\][^:\n]*:\s?/gm, '')
+    // en-tête de transfert iOS / Android
+    .replace(/^\s*(transféré|forwarded|message transféré)\s*:?\s*$/gim, '');
   const lignes = texte.split(/\r?\n/).map(propre).filter((l) => l.length > 0);
   const plat = lignes.join('\n');
   const comet = /tarif\s+pr[ée]fectoral|mission\s+[A-Z@]?\d{6}|,\s*FR\b/i.test(plat) && /\bmission\b/i.test(plat);

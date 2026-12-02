@@ -154,3 +154,17 @@ test('texte vide', () => {
   const r = analyser('');
   assert.deepEqual(r.manquants, ['date', 'heure', 'depart', 'arrivee']);
 });
+
+test('SMS collé depuis WhatsApp : l\'horodatage du transfert n\'est pas la date de la course', () => {
+  const r = analyser(`[14:02, 02/12/2026] Frère: F60000003AC
+Lieu de départ :
+4 RUE DE LA LANDE
+44840 LES-SORINIERES
+Lieu de destination :
+101 RUE DU PORT
+44400 REZE
+Heure : 08:25 au domicile`);
+  assert.equal(r.date, '');
+  assert.equal(r.heure, '08:25');
+  assert.equal(r.ref, 'F60000003AC');
+});
