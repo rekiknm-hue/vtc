@@ -28,7 +28,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
-const VERSION = '4.2';
+const VERSION = '4.3';
 const SEUIL = 90; // px de glissement pour supprimer
 // Glisser une course : la supprime ; dans la liste des supprimées, la restaure.
 function activerGlissement(liste, restaurer = false) {
@@ -1576,7 +1576,7 @@ async function ecranIk() {
 // ---------- Connexion ----------
 
 const ERREURS_AUTH = { 'auth/invalid-credential': 'E-mail ou mot de passe incorrect.', 'auth/wrong-password': 'E-mail ou mot de passe incorrect.', 'auth/user-not-found': 'E-mail ou mot de passe incorrect.',
-  'auth/email-already-in-use': 'Un compte existe déjà avec cet e-mail : connecte-toi.', 'auth/weak-password': 'Mot de passe trop court (6 caractères minimum).',
+  'auth/email-already-in-use': 'Un compte existe déjà avec cet e-mail : connecte-toi. Pour un 2e compte (ex. superviseur et chauffeur), prends une autre adresse. Astuce Gmail : ajoute +chauffeur avant le @ (prenom.nom+chauffeur@gmail.com), les e-mails arrivent dans la même boîte.', 'auth/weak-password': 'Mot de passe trop court (8 caractères minimum).',
   'auth/invalid-email': 'E-mail invalide.', 'auth/missing-password': 'Saisis un mot de passe.', 'auth/network-request-failed': 'Pas de réseau.',
   'auth/too-many-requests': 'Trop d\'essais, réessaie dans quelques minutes.', 'permission-denied': 'Accès refusé.' };
 const msgErreur = (e) => `<div class="alerte erreur">${esc(ERREURS_AUTH[e.code] || e.message)}</div>`;
