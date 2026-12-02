@@ -124,7 +124,7 @@ export async function pdfReleve(d) {
 
   // ---------- Calcul au barème ----------
   if (y + 62 > BAS) nouvellePage();
-  titre('Calcul des indemnités (barème fiscal, véhicule de 5 CV)');
+  titre(`Calcul des indemnités (barème fiscal, véhicule de ${d.bareme.cv || '5 CV'})`);
   d.bareme.lignes.forEach(([tr, f], i) => {
     const actif = i + 1 === d.bareme.tranche;
     if (actif) { fond(C.bleuClair); doc.rect(G, y - 3.8, L, 5.6, 'F'); }

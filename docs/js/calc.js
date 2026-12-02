@@ -78,9 +78,20 @@ export function volOiseau(a, b) {
  * Barème kilométrique 5 CV (barème publié pour les revenus 2025).
  * Sert au relevé IK (V2) ; donné ici pour l'estimation affichée dans la liste.
  */
-export function baremeIk5cv(kmAnnuels) {
-  const d = Number(kmAnnuels) || 0;
-  if (d <= 5000) return arrondi(d * 0.636);
-  if (d <= 20000) return arrondi(d * 0.357 + 1395);
-  return arrondi(d * 0.427);
+/** Barème kilométrique fiscal (voitures thermiques/hybrides), identique en 2025 et 2026 :
+ *  [taux jusqu'à 5 000 km, taux 5 001-20 000 km, forfait 5 001-20 000 km, taux au-delà de 20 000 km]. */
+export const BAREMES = { 3: [0.529, 0.316, 1065, 0.370], 4: [0.606, 0.340, 1330, 0.407], 5: [0.636, 0.357, 1395, 0.427], 6: [0.665, 0.374, 1457, 0.447], 7: [0.697, 0.394, 1515, 0.470] };
+/** Puissance fiscale ramenée au barème : 3 et moins → 3, 7 et plus → 7, vide ou illisible → 5. */
+export function cvBareme(cv) {
+  const n = parseInt(cv, 10);
+  if (!Number.isFinite(n) || n <= 0) return 5;
+  return Math.min(7, Math.max(3, n));
 }
+export function baremeIk(kmAnnuels, cv = 5) {
+  const d = Number(kmAnnuels) || 0;
+  const [t1, t2, f2, t3] = BAREMES[cvBareme(cv)];
+  if (d <= 5000) return arrondi(d * t1);
+  if (d <= 20000) return arrondi(d * t2 + f2);
+  return arrondi(d * t3);
+}
+export function baremeIk5cv(kmAnnuels) { return baremeIk(kmAnnuels, 5); }

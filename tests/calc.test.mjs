@@ -54,3 +54,13 @@ test('km arrondis au km le plus proche (,0-,4 en dessous ; ,5-,9 au-dessus)', ()
   assert.equal(kmCourseRetenus({ kmCalcules: 4.7 }), 5);
   assert.equal(kmCourseRetenus({ kmCalcules: 4.7, kmConfirmes: 6.4 }), 6);
 });
+
+test('barème IK selon la puissance fiscale (2025-2026)', async () => {
+  const { baremeIk, cvBareme } = await import('../docs/js/calc.js');
+  assert.equal(baremeIk(4000, 3), 2116);       // 4000 × 0,529
+  assert.equal(baremeIk(10000, 6), 5197);      // 10000 × 0,374 + 1457
+  assert.equal(baremeIk(30000, 7), 14100);     // 30000 × 0,470
+  assert.equal(baremeIk(30000, 12), 14100);    // 12 CV → ligne « 7 CV et plus »
+  assert.equal(baremeIk(10000, ''), 4965);     // vide → 5 CV
+  assert.equal(cvBareme('2'), 3);
+});

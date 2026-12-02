@@ -374,6 +374,13 @@ export const courses = {
     }));
     return res;
   },
+  /** Courses d'un seul chauffeur (superviseur) : une seule requête au lieu de tout recharger. */
+  async duChauffeur(acces) {
+    const ch = session.chauffeurs.find((x) => x.acces === acces);
+    const col = `chauffeurs/${acces}/courses`;
+    const s = await fb.getDocs(fb.collection(fb.db, col));
+    return s.docs.map((d) => { chemins.set(d.id, col); return { ...d.data(), _frere: false, chauffeur: ch ? ch.nom : d.data().chauffeur }; });
+  },
   async lire(id) {
     if (session.role === 'local') return tx('readonly', (s) => s.get(id));
     if (!chemins.has(id)) await courses.tout();
@@ -395,10 +402,19 @@ export const courses = {
     if (session.role === 'chauffeur') c.chauffeur = session.nom; // toujours au nom de sa fiche
     const col = collectionPour(c);
     const ancien = chemins.get(c.id);
-    await fb.setDoc(fb.doc(fb.db, col, c.id), propre({ ...c, owner }));
-    // changement de chauffeur : la course change de dossier (son historique la suit)
-    if (ancien && ancien !== col) await fb.deleteDoc(fb.doc(fb.db, ancien, c.id));
+    // Hors réseau, la base garde l'écriture dans le téléphone et l'envoie au retour du réseau :
+    // on n'attend pas la confirmation du serveur au-delà de quelques secondes.
+    const envoi = (async () => {
+      await fb.setDoc(fb.doc(fb.db, col, c.id), propre({ ...c, owner }));
+      // changement de chauffeur : la course change de dossier (son historique la suit)
+      if (ancien && ancien !== col) await fb.deleteDoc(fb.doc(fb.db, ancien, c.id));
+    })();
     chemins.set(c.id, col);
+    const attente = await Promise.race([envoi.then(() => 'ok'), new Promise((ok) => setTimeout(() => ok('attente'), 2500))]);
+    if (attente === 'attente') {
+      envoi.catch((e) => window.dispatchEvent(new CustomEvent('erreur-envoi', { detail: e })));
+      window.dispatchEvent(new CustomEvent('hors-ligne'));
+    }
   },
   /** Restauration d'une sauvegarde : ajoute ou remplace, n'efface rien. */
   async importer(liste) {

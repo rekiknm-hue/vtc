@@ -1,14 +1,22 @@
 // Relevé des indemnités kilométriques (IK) du frère. Fonctions pures, testées dans tests/ik.test.mjs.
 // Sources : missions d'assistance (km IK des courses), Uber (export « driver_lifetime_trips »),
 // Bolt (km saisis au mois en attendant le format de leur export).
-import { baremeIk5cv } from './calc.js';
+import { baremeIk, BAREMES, cvBareme } from './calc.js';
 
 /** Tranche du barème 5 CV selon le total des km de l'année (la tranche s'applique à tous les km). */
-export function trancheIk(kmAnnee) {
+const fr = (x, d = 3) => x.toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d });
+/** Les 3 lignes du barème pour une puissance donnée (affichage). */
+export function lignesBareme(cv = 5) {
+  const [t1, t2, f2, t3] = BAREMES[cvBareme(cv)];
+  return [["Jusqu'à 5 000 km", `km × ${fr(t1)} €`], ['De 5 001 à 20 000 km', `km × ${fr(t2)} € + ${f2.toLocaleString('fr-FR')} €`], ['Au-delà de 20 000 km', `km × ${fr(t3)} €`]];
+}
+export function trancheIk(kmAnnee, cv = 5) {
   const d = Number(kmAnnee) || 0;
-  if (d <= 5000) return { n: 1, libelle: "jusqu'à 5 000 km", formule: 'km × 0,636 €', taux: 0.636, seuil: 5000 };
-  if (d <= 20000) return { n: 2, libelle: 'de 5 001 à 20 000 km', formule: 'km × 0,357 € + 1 395 €', taux: 0.357, seuil: 20000 };
-  return { n: 3, libelle: 'au-delà de 20 000 km', formule: 'km × 0,427 €', taux: 0.427, seuil: null };
+  const [t1, t2, , t3] = BAREMES[cvBareme(cv)];
+  const l = lignesBareme(cv);
+  if (d <= 5000) return { n: 1, libelle: "jusqu'à 5 000 km", formule: l[0][1], taux: t1, seuil: 5000 };
+  if (d <= 20000) return { n: 2, libelle: 'de 5 001 à 20 000 km', formule: l[1][1], taux: t2, seuil: 20000 };
+  return { n: 3, libelle: 'au-delà de 20 000 km', formule: l[2][1], taux: t3, seuil: null };
 }
 const MILE = 1.609344;
 const r1 = (x) => Math.round(x * 10) / 10;
@@ -125,7 +133,7 @@ function kmBolt(p, bolt) {
  * missions : courses du frère [{ date, heure, ref, depart, arrivee, kmIk, statut }]
  * donnees  : { uber: { jour: km }, bolt: { 'AAAA-MM': km }, compteur: { 'AAAA-MM': { debut, fin } } }
  */
-export function releve(p, missions, donnees = {}) {
+export function releve(p, missions, donnees = {}, cv = 5) {
   const dans = (j) => j >= p.debut && j <= p.fin;
   const assist = missions.filter((c) => c.statut !== 'annulee' && dans(c.date || '') && Number(c.kmIk) > 0)
     .sort((a, b) => (a.date + a.heure).localeCompare(b.date + b.heure));
@@ -161,8 +169,8 @@ export function releve(p, missions, donnees = {}) {
     // IK de la période = barème de l'année à la fin de la période − barème au début :
     // le taux suit la tranche du cumul, et la somme des mois donne toujours le barème annuel exact.
     cumulAvant: Math.max(0, r1(cumulKm - total)),
-    ikPeriode: r2(baremeIk5cv(cumulKm) - baremeIk5cv(Math.max(0, cumulKm - total))),
-    cumulKm, ikAnnuelleBareme: baremeIk5cv(cumulKm), tranche: trancheIk(cumulKm),
+    ikPeriode: r2(baremeIk(cumulKm, cv) - baremeIk(Math.max(0, cumulKm - total), cv)), cv: cvBareme(cv),
+    cumulKm, ikAnnuelleBareme: baremeIk(cumulKm, cv), tranche: trancheIk(cumulKm, cv),
     compteur,
   };
 }
