@@ -3,7 +3,7 @@ import { analyser } from './parse.js';
 import { creneau, fraisApproche, montantChauffeur, kmIk, kmCourseRetenus, kmArrondi, volOiseau } from './calc.js';
 import { geocoder, distanceRoute } from './geo.js';
 import { siretValide, chiffresSiret, formaterImmat, verifierSiret } from './entreprise.js';
-import { importerUber, releve, periodeMois, periodeSemaine, decaler } from './ik.js';
+import { importerUber, releve, periodeMois, periodeSemaine, periodeLibre, decaler } from './ik.js';
 import { courses, reglages, enregistrerReglages, nouvelId, session, partage, demarrer, connexion, motDePasseOublie, deconnexion, ouvrirChauffeur, chauffeurs as gestionChauffeurs, ik as donneesIk, oublierLien } from './store.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -28,7 +28,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
-const VERSION = '2.0';
+const VERSION = '2.2';
 const SEUIL = 90; // px de glissement pour supprimer
 // Glisser une course : la supprime ; dans la liste des supprimées, la restaure.
 function activerGlissement(liste, restaurer = false) {
@@ -632,6 +632,7 @@ function ecranCompteChauffeur() {
 
 function ecranCompte() {
   const reg = reglages();
+  const rv = { ...{ nom: '', societe: '', siret: '', modele: '', immat: '', cv: '5' }, ...(reg.releve || {}) };
   entete('Compte');
   $('#action').innerHTML = '';
   if (estChauffeur()) return ecranCompteChauffeur();
@@ -641,6 +642,14 @@ function ecranCompte() {
       <label class="f"><span>Adresse du domicile (départ et retour des missions)</span><input id="dom" value="${esc(reg.domicile ? reg.domicile.adresse : '')}" placeholder="n°, rue, code postal, ville"></label>
       ${reg.domicile && reg.domicile.label ? `<div class="lbl">Trouvé : ${esc(reg.domicile.label)}</div>` : ''}
       <label class="f"><span>Nom affiché pour tes courses</span><input id="frere" value="${esc(reg.frere)}"></label></div>
+    <div class="card"><h2>Identité et véhicule (relevé IK)</h2>
+      <div class="xs" style="margin:-2px 0 10px">Apparaissent en haut du PDF des IK.</div>
+      <label class="f"><span>Nom et prénom</span><input id="rvNom" value="${esc(rv.nom)}" autocapitalize="words"></label>
+      <div class="g2"><label class="f"><span>Société</span><input id="rvSoc" value="${esc(rv.societe)}"></label>
+      <label class="f"><span>SIRET</span><input id="rvSiret" inputmode="numeric" value="${esc(rv.siret)}"></label></div>
+      <label class="f"><span>Véhicule (marque et modèle, carte grise D.1 / D.3)</span><input id="rvModele" value="${esc(rv.modele)}" placeholder="ex. Toyota Auris hybride"></label>
+      <div class="g2"><label class="f"><span>Immatriculation</span><input id="rvImmat" value="${esc(rv.immat)}" autocapitalize="characters" placeholder="AB-123-CD"></label>
+      <label class="f"><span>Puissance fiscale (CV)</span><input id="rvCv" inputmode="numeric" value="${esc(rv.cv)}"></label></div></div>
     <div class="card"><h2>Frais d'approche des chauffeurs</h2>
       <label class="f"><span>Point « Nantes centre »</span><input id="centre" value="${esc(reg.centre.adresse)}"></label>
       ${reg.centre.label ? `<div class="lbl">Trouvé : ${esc(reg.centre.label)}</div>` : ''}
@@ -665,6 +674,11 @@ function ecranCompte() {
     r.frere = $('#frere').value.trim() || 'Moi';
     r.rayonPeriph = parseFloat($('#rayon').value.replace(',', '.')) || 4.5;
     r.cleOrs = $('#ors').value.trim();
+    const siret = chiffresSiret($('#rvSiret').value);
+    const im = formaterImmat($('#rvImmat').value);
+    if (siret && !siretValide(siret)) { $('#msg').innerHTML = '<div class="alerte erreur">SIRET invalide (clé de contrôle).</div>'; return; }
+    if ($('#rvImmat').value.trim() && !im.ok) { $('#msg').innerHTML = '<div class="alerte erreur">Immatriculation non reconnue (format AB-123-CD).</div>'; return; }
+    r.releve = { nom: $('#rvNom').value.trim(), societe: $('#rvSoc').value.trim(), siret, modele: $('#rvModele').value.trim(), immat: im.ok ? im.texte : '', cv: $('#rvCv').value.trim() };
     try {
       if (adr && (!r.domicile || r.domicile.adresse !== adr || r.domicile.lat == null)) {
         const g = await geocoder(adr);
@@ -846,8 +860,13 @@ async function ecranIk() {
   vue.innerHTML = `
     <div class="rapport-entete"><h2 style="margin:0">Relevé kilométrique · ${esc(reg.frere)}</h2>
       <div class="sm">Période : ${esc(p.libelle)} · Véhicule 5 CV · édité le ${new Date().toLocaleDateString('fr-FR')}</div></div>
-    <div class="seg no-print"><button data-per="mois" aria-pressed="${p.type === 'mois'}">Mois</button><button data-per="semaine" aria-pressed="${p.type === 'semaine'}">Semaine</button></div>
-    <div class="mois no-print"><button data-ikdec="-1" aria-label="Période précédente">‹</button><b>${esc(p.libelle)}</b><button data-ikdec="1" aria-label="Période suivante">›</button></div>
+    <div class="seg no-print"><button data-per="mois" aria-pressed="${p.type === 'mois'}">Mois</button><button data-per="semaine" aria-pressed="${p.type === 'semaine'}">Semaine</button><button data-per="libre" aria-pressed="${p.type === 'libre'}">Dates</button></div>
+    ${p.type === 'libre' ? `<div class="card no-print"><div class="g2"><label class="f"><span>Du</span><input type="date" id="libDu" value="${p.debut}"></label>
+      <label class="f"><span>Au (inclus)</span><input type="date" id="libAu" value="${p.fin}"></label></div>
+      <button class="btn sec" id="libOk">Afficher cette période</button>
+      <div class="xs" style="margin-top:6px">Les deux dates doivent être dans la même année (le barème est annuel).</div></div>
+      <div class="mois no-print" style="justify-content:center"><b>${esc(p.libelle)}</b></div>`
+    : `<div class="mois no-print"><button data-ikdec="-1" aria-label="Période précédente">‹</button><b>${esc(p.libelle)}</b><button data-ikdec="1" aria-label="Période suivante">›</button></div>`}
     ${r.compteur && r.compteur.depasse ? `<div class="alerte erreur">Attention : ${km(r.total)} déclarés pour ${km(r.compteur.roules)} roulés au compteur. Vérifie avant de sortir le relevé.</div>` : ''}
     <div class="card"><div class="row"><div><div class="xs">Km professionnels</div><div class="big">${km(r.total)}</div></div>
       <div style="text-align:right"><div class="xs">IK de la période</div><div class="big">${eur(r.ikPeriode)}</div></div></div>
@@ -855,7 +874,7 @@ async function ecranIk() {
       <div style="margin-top:8px">
       <div class="kv"><span>Missions d'assistance (${r.missions.length})</span><span>${km(r.kmAssistance)}</span></div>
       <div class="kv"><span>Uber (${r.uber.length} jour${r.uber.length > 1 ? 's' : ''})</span><span>${km(r.kmUber)}</span></div>
-      <div class="kv"><span>Bolt${p.type === 'semaine' ? ' (part du mois)' : ''}</span><span>${km(r.kmBolt)}</span></div>
+      <div class="kv"><span>Bolt${p.type !== 'mois' ? ' (part du mois)' : ''}</span><span>${km(r.kmBolt)}</span></div>
       ${r.compteur ? `<div class="kv"><span>Compteur : km roulés du mois</span><span>${km(r.compteur.roules)} · ${r.compteur.partPro} % pro</span></div>` : ''}</div></div>
     <div class="card"><h2>Barème IK 2025 · 5 CV</h2>
       <table class="tbl"><thead><tr><th>Km pro dans l'année</th><th class="n">Calcul des IK</th></tr></thead><tbody>
@@ -885,15 +904,26 @@ async function ecranIk() {
     ...r.uber.map((u) => ({ d: u.date, t: 'Uber (total du jour)', k: u.km }))]
     .sort((a, b) => a.d.localeCompare(b.d))
     .map((l) => `<tr><td>${dateFr(l.d)}</td><td>${l.t}</td><td class="n">${km(l.k)}</td></tr>`).join('')}
-      ${r.kmBolt ? `<tr><td>—</td><td>Bolt (déclaré${p.type === 'semaine' ? ', part du mois' : ''})</td><td class="n">${km(r.kmBolt)}</td></tr>` : ''}
+      ${r.kmBolt ? `<tr><td>—</td><td>Bolt (déclaré${p.type !== 'mois' ? ', part du mois' : ''})</td><td class="n">${km(r.kmBolt)}</td></tr>` : ''}
       </tbody></table>` : `<div class="sm">Rien sur cette période. Utilise ‹ › pour changer de mois.${missions.some((c) => !c._frere && c.statut !== 'annulee' && (c.date || '') >= p.debut && (c.date || '') <= p.fin) ? ' Les courses des chauffeurs ne comptent pas dans tes IK.' : ''}</div>`}
       <div class="xs" style="margin-top:8px">Méthode : chaque mission d'assistance compte domicile → prise en charge, la course, puis dépose → domicile (distances routières). Uber : km des courses terminées de l'export. Bolt : km déclarés.</div></div>
     <div class="no-print"><button class="btn sec" id="csvIk">Exporter (tableur)</button><button class="btn" id="pdfIk">PDF</button></div>`;
 
   vue.querySelectorAll('[data-per]').forEach((b) => b.onclick = () => {
-    periodeIk = b.dataset.per === 'mois' ? periodeMois(p.debut.slice(0, 7)) : periodeSemaine(p.type === 'mois' && p.cle === aujourdhui().slice(0, 7) ? aujourdhui() : p.debut);
+    const per = b.dataset.per;
+    if (per === p.type) return;
+    periodeIk = per === 'mois' ? periodeMois(p.debut.slice(0, 7))
+      : per === 'libre' ? periodeLibre(p.debut, p.fin)
+        : periodeSemaine(p.type === 'mois' && p.cle === aujourdhui().slice(0, 7) ? aujourdhui() : p.debut);
     rendre();
   });
+  if ($('#libOk')) $('#libOk').onclick = () => {
+    const du = $('#libDu').value, au = $('#libAu').value;
+    if (!du || !au) return toast('Choisis les deux dates.');
+    if (au < du) return toast('La date de fin doit être après la date de début.');
+    if (du.slice(0, 4) !== au.slice(0, 4)) return toast('Les deux dates doivent être dans la même année.');
+    periodeIk = periodeLibre(du, au); rendre();
+  };
   vue.querySelectorAll('[data-ikdec]').forEach((b) => b.onclick = () => { periodeIk = decaler(p, Number(b.dataset.ikdec)); rendre(); });
   if ($('#enregIk')) $('#enregIk').onclick = async () => {
     const n = (s) => { const v = parseFloat(String(s).replace(/\s/g, '').replace(',', '.')); return Number.isNaN(v) ? null : v; };
@@ -922,23 +952,49 @@ async function ecranIk() {
     const b = $('#pdfIk'); b.disabled = true; b.textContent = 'Préparation du PDF…';
     try {
       const { pdfReleve } = await import('./pdfik.js');
-      const lignes = [...r.missions.map((m) => ({ d: m.date, source: 'Assistance', trajet: `${m.ref ? m.ref + ' · ' : ''}${ville(m.depart)} → ${ville(m.arrivee)}`, k: m.km })),
-        ...r.uber.map((u) => ({ d: u.date, source: 'Uber', trajet: 'Total du jour (export Uber)', k: u.km }))]
-        .sort((x, y) => x.d.localeCompare(y.d))
-        .map((l) => ({ date: new Date(l.d + 'T12:00').toLocaleDateString('fr-FR'), source: l.source, trajet: l.trajet, km: km(l.k) }));
-      if (r.kmBolt) lignes.push({ date: '—', source: 'Bolt', trajet: `Km déclarés${p.type === 'semaine' ? ' (part du mois)' : ''}`, km: km(r.kmBolt) });
-      const resume = [['Km professionnels', km(r.total)], [`IK de la période (tranche ${r.tranche.n}, ${r.tranche.libelle})`, eur(r.ikPeriode)],
-        [`Missions d'assistance (${r.missions.length})`, km(r.kmAssistance)], [`Uber (${r.uber.length} jour${r.uber.length > 1 ? 's' : ''})`, km(r.kmUber)], ['Bolt', km(r.kmBolt)]];
-      if (r.compteur) resume.push(['Compteur : km roulés du mois', `${km(r.compteur.roules)} · ${r.compteur.partPro} % pro`]);
+      const rv = { nom: '', societe: '', siret: '', modele: '', immat: '', cv: '5', ...(reg.releve || {}) };
+      const parId = new Map(missions.map((c) => [c.id, c]));
+      const jfr = (j) => new Date(j + 'T12:00').toLocaleDateString('fr-FR');
+      const k0 = (x) => kmArrondi(x).toLocaleString('fr-FR');
+      const lignes = [
+        ...r.missions.map((m) => {
+          const c = parId.get(m.id) || {};
+          const aller = kmArrondi(c.kmAller), course = c.dpr ? 0 : kmCourseRetenus(c), retour = c.dpr ? aller : kmArrondi(c.kmRetour);
+          return { d: m.date + (m.heure || ''), date: jfr(m.date), nature: c.dpr ? 'Assistance (DPR)' : 'Assistance', ref: [m.ref, c.assisteur].filter(Boolean).join(' · '),
+            trajet: c.dpr ? `Domicile > prise en charge (${m.depart}) > domicile. Client absent.` : `Prise en charge : ${m.depart}\nDépose : ${m.arrivee}`,
+            aller: k0(aller), course: c.dpr ? '—' : k0(course), retour: k0(retour), total: k0(m.km) };
+        }),
+        ...r.uber.map((u) => ({ d: u.date, date: jfr(u.date), nature: 'Uber', ref: '', trajet: 'Courses du jour, km du relevé officiel Uber (export des données)', aller: '—', course: '—', retour: '—', total: k0(u.km) })),
+      ].sort((x, y) => x.d.localeCompare(y.d));
+      if (r.kmBolt) lignes.push({ date: p.type === 'mois' ? 'mois' : 'période', nature: 'Bolt', ref: '', trajet: `Km déclarés pour ${p.type === 'mois' ? 'le mois' : 'la période (au prorata des jours du mois)'} d'après l'application Bolt`, aller: '—', course: '—', retour: '—', total: k0(r.kmBolt) });
+      const veille = new Date(p.debut + 'T12:00'); veille.setDate(veille.getDate() - 1);
+      const debutAnnee = p.debut.slice(5) === '01-01';
+      const ikDebut = Math.round((r.ikAnnuelleBareme - r.ikPeriode) * 100) / 100;
       const blob = await pdfReleve({
-        entete: { titre: `Relevé kilométrique · ${reg.frere}`, sousTitre: `Période : ${p.libelle} · Véhicule 5 CV · édité le ${new Date().toLocaleDateString('fr-FR')}` },
-        resume,
-        annee: [[`Km cumulés ${an} au ${dateFr(p.fin)}`, km(r.cumulKm)], ["IK si l'année s'arrêtait là (barème 5 CV)", eur(r.ikAnnuelleBareme)],
-          ["Barème 5 CV : jusqu'à 5 000 km", 'km × 0,636 €'], ['De 5 001 à 20 000 km', 'km × 0,357 € + 1 395 €'], ['Au-delà de 20 000 km', 'km × 0,427 €']],
-        lignes,
-        notes: [`Méthode : chaque mission d'assistance compte domicile → prise en charge, la course, puis dépose → domicile (distances routières, arrondies au km). Uber : km des courses terminées de l'export. Bolt : km déclarés.`,
-          `IK de la période = IK de l'année (barème 5 CV appliqué au cumul depuis le 1er janvier) à la fin de la période, moins la même chose au début. Le total des périodes est égal au barème officiel de l'année.`],
+        titre: 'RELEVÉ DES INDEMNITÉS KILOMÉTRIQUES',
+        periode: { libelle: p.libelle, du: jfr(p.debut), au: jfr(p.fin) }, edite: new Date().toLocaleDateString('fr-FR'),
+        beneficiaire: { nom: rv.nom, societe: rv.societe, siret: rv.siret ? rv.siret.replace(/(\d{3})(\d{3})(\d{3})(\d{5})/, '$1 $2 $3 $4') : '' },
+        vehicule: { modele: rv.modele, immat: rv.immat, cv: rv.cv },
+        compteur: r.compteur,
+        chiffres: { total: km(r.total), ik: eur(r.ikPeriode), cumul: km(r.cumulKm), cumulAu: dateFr(p.fin) },
+        repartition: [["Missions d'assistance (domicile > prise en charge > dépose > domicile)", r.missions.length, km(r.kmAssistance)],
+          ['Uber (jours importés)', r.uber.length, km(r.kmUber)], ['Bolt (km déclarés)', r.kmBolt ? 1 : 0, km(r.kmBolt)],
+          ['Total', r.missions.length + r.uber.length + (r.kmBolt ? 1 : 0), km(r.total)]],
+        lignes, totalKm: km(r.total),
+        bareme: {
+          tranche: r.tranche.n,
+          lignes: [["Jusqu'à 5 000 km", 'km x 0,636 €'], ['De 5 001 à 20 000 km', 'km x 0,357 € + 1 395 €'], ['Au-delà de 20 000 km', 'km x 0,427 €']],
+          debut: { au: debutAnnee ? `01/01/${an}` : jfr(veille.toISOString().slice(0, 10)), km: km(r.cumulAvant), ik: eur(ikDebut) },
+          fin: { au: jfr(p.fin), km: km(r.cumulKm), ik: eur(r.ikAnnuelleBareme), formule: r.tranche.formule.replace(/×/g, 'x') },
+          ik: eur(r.ikPeriode),
+        },
+        notes: [
+          "Méthode : chaque mission d'assistance compte le trajet domicile > prise en charge, la course, puis dépose > domicile, en distances routières (IGN Géoplateforme) arrondies au km le plus proche ; les km de course sont ceux confirmés après la course. En cas de client absent (DPR), seul l'aller-retour domicile > prise en charge est compté.",
+          "Uber : km des courses terminées figurant dans l'export officiel des données Uber (driver_lifetime_trips.csv). Bolt : km déclarés d'après l'application Bolt.",
+          `Calcul : barème kilométrique fiscal (véhicule de ${rv.cv || 5} CV) appliqué au cumul des km professionnels depuis le 1er janvier ; l'indemnité de la période est la différence entre le barème au dernier jour de la période et le barème la veille du premier jour. La somme des périodes est égale au barème de l'année.`,
+        ],
       });
+      if (!rv.nom || !rv.immat) toast('PDF prêt. Pense à compléter ton identité et ton véhicule dans Compte.');
       await partager(`releve-ik-${p.cle}.pdf`, blob, 'application/pdf');
     } catch (err) { toast('PDF impossible : ' + err.message); }
     finally { b.disabled = false; b.textContent = 'PDF'; }

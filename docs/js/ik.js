@@ -84,7 +84,14 @@ export function periodeSemaine(aaaammjj) {
   return { type: 'semaine', cle: iso(lundi), debut: iso(lundi), fin: iso(dim), libelle: `du ${f(lundi)} au ${f(dim)} ${dim.getFullYear()}` };
 }
 
+/** Période entre deux dates choisies (incluses), dans une même année civile. */
+export function periodeLibre(debut, fin) {
+  const f = (j) => new Date(j + 'T12:00').toLocaleDateString('fr-FR');
+  return { type: 'libre', cle: `${debut}_${fin}`, debut, fin, libelle: `du ${f(debut)} au ${f(fin)}` };
+}
+
 export function decaler(p, n) {
+  if (p.type === 'libre') return p;
   if (p.type === 'mois') {
     const [a, m] = p.cle.split('-').map(Number);
     const d = new Date(a, m - 1 + n, 1);
@@ -142,7 +149,7 @@ export function releve(p, missions, donnees = {}) {
 
   return {
     periode: p,
-    missions: assist.map((c) => ({ date: c.date, heure: c.heure, ref: c.ref, depart: c.depart, arrivee: c.arrivee, km: Number(c.kmIk) })),
+    missions: assist.map((c) => ({ id: c.id, date: c.date, heure: c.heure, ref: c.ref, depart: c.depart, arrivee: c.arrivee, km: Number(c.kmIk) })),
     uber: uberJours.map(([date, km]) => ({ date, km: Number(km) })),
     kmAssistance, kmUber, kmBolt: kmB, total,
     // IK de la période = barème de l'année à la fin de la période − barème au début :

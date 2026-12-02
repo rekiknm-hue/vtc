@@ -12,6 +12,7 @@ const DEFAUTS = {
   rayonPeriph: 4.5,        // km à vol d'oiseau depuis le centre = « dans le périphérique »
   frere: 'Moi',            // nom affiché pour les courses du frère (seules à compter dans les IK)
   chauffeurs: [],          // mode téléphone seul : noms des chauffeurs
+  releve: { nom: '', societe: '', siret: '', modele: '', immat: '', cv: '5' }, // en-tête du relevé IK
   cleOrs: '',              // facultatif : clé OpenRouteService (repli des itinéraires)
   derniereSauvegarde: null,
 };
