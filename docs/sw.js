@@ -1,6 +1,6 @@
 // Cache hors ligne : appli d'abord depuis le réseau (pour recevoir les mises à jour),
 // moteur de lecture (gros fichiers) depuis le cache.
-const CACHE = 'courses-v21';
+const CACHE = 'courses-v22';
 const APP = ['./', 'index.html', 'app.css', 'manifest.webmanifest', 'js/app.js', 'js/parse.js', 'js/calc.js', 'js/geo.js', 'js/store.js', 'js/ocr.js', 'js/ocrcore.js', 'js/config.js', 'js/ik.js', 'js/entreprise.js', 'js/pdfik.js', 'icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {

@@ -3,7 +3,7 @@ import { analyser } from './parse.js';
 import { creneau, fraisApproche, montantChauffeur, kmIk, kmCourseRetenus, kmArrondi, volOiseau } from './calc.js';
 import { geocoder, distanceRoute } from './geo.js';
 import { siretValide, chiffresSiret, formaterImmat, verifierSiret } from './entreprise.js';
-import { importerUber, releve, periodeMois, periodeSemaine, periodeLibre, decaler } from './ik.js';
+import { importerUber, releve, periodeMois, periodeAnnee, decaler } from './ik.js';
 import { courses, reglages, enregistrerReglages, nouvelId, session, partage, demarrer, connexion, motDePasseOublie, deconnexion, ouvrirChauffeur, chauffeurs as gestionChauffeurs, ik as donneesIk, oublierLien } from './store.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -28,7 +28,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
-const VERSION = '2.2';
+const VERSION = '2.3';
 const SEUIL = 90; // px de glissement pour supprimer
 // Glisser une course : la supprime ; dans la liste des supprimées, la restaure.
 function activerGlissement(liste, restaurer = false) {
@@ -642,14 +642,14 @@ function ecranCompte() {
       <label class="f"><span>Adresse du domicile (départ et retour des missions)</span><input id="dom" value="${esc(reg.domicile ? reg.domicile.adresse : '')}" placeholder="n°, rue, code postal, ville"></label>
       ${reg.domicile && reg.domicile.label ? `<div class="lbl">Trouvé : ${esc(reg.domicile.label)}</div>` : ''}
       <label class="f"><span>Nom affiché pour tes courses</span><input id="frere" value="${esc(reg.frere)}"></label></div>
-    <div class="card"><h2>Identité et véhicule (relevé IK)</h2>
-      <div class="xs" style="margin:-2px 0 10px">Apparaissent en haut du PDF des IK.</div>
+    <div class="card"><h2>Fiche superviseur</h2>
+      <div class="xs" style="margin:-2px 0 10px">Ta société et ton véhicule : ils apparaissent en en-tête du PDF des IK.</div>
       <label class="f"><span>Nom et prénom</span><input id="rvNom" value="${esc(rv.nom)}" autocapitalize="words"></label>
       <div class="g2"><label class="f"><span>Société</span><input id="rvSoc" value="${esc(rv.societe)}"></label>
       <label class="f"><span>SIRET</span><input id="rvSiret" inputmode="numeric" value="${esc(rv.siret)}"></label></div>
       <label class="f"><span>Véhicule (marque et modèle, carte grise D.1 / D.3)</span><input id="rvModele" value="${esc(rv.modele)}" placeholder="ex. Toyota Auris hybride"></label>
       <div class="g2"><label class="f"><span>Immatriculation</span><input id="rvImmat" value="${esc(rv.immat)}" autocapitalize="characters" placeholder="AB-123-CD"></label>
-      <label class="f"><span>Puissance fiscale (CV)</span><input id="rvCv" inputmode="numeric" value="${esc(rv.cv)}"></label></div></div>
+      <label class="f"><span>Puissance fiscale (CV, carte grise P.6)</span><input id="rvCv" inputmode="numeric" value="${esc(rv.cv)}"></label></div></div>
     <div class="card"><h2>Frais d'approche des chauffeurs</h2>
       <label class="f"><span>Point « Nantes centre »</span><input id="centre" value="${esc(reg.centre.adresse)}"></label>
       ${reg.centre.label ? `<div class="lbl">Trouvé : ${esc(reg.centre.label)}</div>` : ''}
@@ -860,13 +860,8 @@ async function ecranIk() {
   vue.innerHTML = `
     <div class="rapport-entete"><h2 style="margin:0">Relevé kilométrique · ${esc(reg.frere)}</h2>
       <div class="sm">Période : ${esc(p.libelle)} · Véhicule 5 CV · édité le ${new Date().toLocaleDateString('fr-FR')}</div></div>
-    <div class="seg no-print"><button data-per="mois" aria-pressed="${p.type === 'mois'}">Mois</button><button data-per="semaine" aria-pressed="${p.type === 'semaine'}">Semaine</button><button data-per="libre" aria-pressed="${p.type === 'libre'}">Dates</button></div>
-    ${p.type === 'libre' ? `<div class="card no-print"><div class="g2"><label class="f"><span>Du</span><input type="date" id="libDu" value="${p.debut}"></label>
-      <label class="f"><span>Au (inclus)</span><input type="date" id="libAu" value="${p.fin}"></label></div>
-      <button class="btn sec" id="libOk">Afficher cette période</button>
-      <div class="xs" style="margin-top:6px">Les deux dates doivent être dans la même année (le barème est annuel).</div></div>
-      <div class="mois no-print" style="justify-content:center"><b>${esc(p.libelle)}</b></div>`
-    : `<div class="mois no-print"><button data-ikdec="-1" aria-label="Période précédente">‹</button><b>${esc(p.libelle)}</b><button data-ikdec="1" aria-label="Période suivante">›</button></div>`}
+    <div class="seg no-print"><button data-per="mois" aria-pressed="${p.type === 'mois'}">Mois</button><button data-per="annee" aria-pressed="${p.type === 'annee'}">Année</button></div>
+    <div class="mois no-print"><button data-ikdec="-1" aria-label="Période précédente">‹</button><b>${esc(p.libelle)}</b><button data-ikdec="1" aria-label="Période suivante">›</button></div>
     ${r.compteur && r.compteur.depasse ? `<div class="alerte erreur">Attention : ${km(r.total)} déclarés pour ${km(r.compteur.roules)} roulés au compteur. Vérifie avant de sortir le relevé.</div>` : ''}
     <div class="card"><div class="row"><div><div class="xs">Km professionnels</div><div class="big">${km(r.total)}</div></div>
       <div style="text-align:right"><div class="xs">IK de la période</div><div class="big">${eur(r.ikPeriode)}</div></div></div>
@@ -874,7 +869,7 @@ async function ecranIk() {
       <div style="margin-top:8px">
       <div class="kv"><span>Missions d'assistance (${r.missions.length})</span><span>${km(r.kmAssistance)}</span></div>
       <div class="kv"><span>Uber (${r.uber.length} jour${r.uber.length > 1 ? 's' : ''})</span><span>${km(r.kmUber)}</span></div>
-      <div class="kv"><span>Bolt${p.type !== 'mois' ? ' (part du mois)' : ''}</span><span>${km(r.kmBolt)}</span></div>
+      <div class="kv"><span>Bolt</span><span>${km(r.kmBolt)}</span></div>
       ${r.compteur ? `<div class="kv"><span>Compteur : km roulés du mois</span><span>${km(r.compteur.roules)} · ${r.compteur.partPro} % pro</span></div>` : ''}</div></div>
     <div class="card"><h2>Barème IK 2025 · 5 CV</h2>
       <table class="tbl"><thead><tr><th>Km pro dans l'année</th><th class="n">Calcul des IK</th></tr></thead><tbody>
@@ -904,7 +899,7 @@ async function ecranIk() {
     ...r.uber.map((u) => ({ d: u.date, t: 'Uber (total du jour)', k: u.km }))]
     .sort((a, b) => a.d.localeCompare(b.d))
     .map((l) => `<tr><td>${dateFr(l.d)}</td><td>${l.t}</td><td class="n">${km(l.k)}</td></tr>`).join('')}
-      ${r.kmBolt ? `<tr><td>—</td><td>Bolt (déclaré${p.type !== 'mois' ? ', part du mois' : ''})</td><td class="n">${km(r.kmBolt)}</td></tr>` : ''}
+      ${r.kmBolt ? `<tr><td>—</td><td>Bolt (déclaré)</td><td class="n">${km(r.kmBolt)}</td></tr>` : ''}
       </tbody></table>` : `<div class="sm">Rien sur cette période. Utilise ‹ › pour changer de mois.${missions.some((c) => !c._frere && c.statut !== 'annulee' && (c.date || '') >= p.debut && (c.date || '') <= p.fin) ? ' Les courses des chauffeurs ne comptent pas dans tes IK.' : ''}</div>`}
       <div class="xs" style="margin-top:8px">Méthode : chaque mission d'assistance compte domicile → prise en charge, la course, puis dépose → domicile (distances routières). Uber : km des courses terminées de l'export. Bolt : km déclarés.</div></div>
     <div class="no-print"><button class="btn sec" id="csvIk">Exporter (tableur)</button><button class="btn" id="pdfIk">PDF</button></div>`;
@@ -912,18 +907,10 @@ async function ecranIk() {
   vue.querySelectorAll('[data-per]').forEach((b) => b.onclick = () => {
     const per = b.dataset.per;
     if (per === p.type) return;
-    periodeIk = per === 'mois' ? periodeMois(p.debut.slice(0, 7))
-      : per === 'libre' ? periodeLibre(p.debut, p.fin)
-        : periodeSemaine(p.type === 'mois' && p.cle === aujourdhui().slice(0, 7) ? aujourdhui() : p.debut);
+    periodeIk = per === 'mois' ? periodeMois(p.type === 'annee' && p.cle === aujourdhui().slice(0, 4) ? aujourdhui().slice(0, 7) : `${p.debut.slice(0, 4)}-${p.type === 'annee' ? '01' : p.debut.slice(5, 7)}`)
+      : periodeAnnee(p.debut.slice(0, 4));
     rendre();
   });
-  if ($('#libOk')) $('#libOk').onclick = () => {
-    const du = $('#libDu').value, au = $('#libAu').value;
-    if (!du || !au) return toast('Choisis les deux dates.');
-    if (au < du) return toast('La date de fin doit être après la date de début.');
-    if (du.slice(0, 4) !== au.slice(0, 4)) return toast('Les deux dates doivent être dans la même année.');
-    periodeIk = periodeLibre(du, au); rendre();
-  };
   vue.querySelectorAll('[data-ikdec]').forEach((b) => b.onclick = () => { periodeIk = decaler(p, Number(b.dataset.ikdec)); rendre(); });
   if ($('#enregIk')) $('#enregIk').onclick = async () => {
     const n = (s) => { const v = parseFloat(String(s).replace(/\s/g, '').replace(',', '.')); return Number.isNaN(v) ? null : v; };
@@ -966,7 +953,7 @@ async function ecranIk() {
         }),
         ...r.uber.map((u) => ({ d: u.date, date: jfr(u.date), nature: 'Uber', ref: '', trajet: 'Courses du jour, km du relevé officiel Uber (export des données)', aller: '—', course: '—', retour: '—', total: k0(u.km) })),
       ].sort((x, y) => x.d.localeCompare(y.d));
-      if (r.kmBolt) lignes.push({ date: p.type === 'mois' ? 'mois' : 'période', nature: 'Bolt', ref: '', trajet: `Km déclarés pour ${p.type === 'mois' ? 'le mois' : 'la période (au prorata des jours du mois)'} d'après l'application Bolt`, aller: '—', course: '—', retour: '—', total: k0(r.kmBolt) });
+      if (r.kmBolt) lignes.push({ date: p.type === 'mois' ? 'mois' : 'année', nature: 'Bolt', ref: '', trajet: `Km déclarés pour ${p.type === 'mois' ? 'le mois' : "l'année (total des mois déclarés)"} d'après l'application Bolt`, aller: '—', course: '—', retour: '—', total: k0(r.kmBolt) });
       const veille = new Date(p.debut + 'T12:00'); veille.setDate(veille.getDate() - 1);
       const debutAnnee = p.debut.slice(5) === '01-01';
       const ikDebut = Math.round((r.ikAnnuelleBareme - r.ikPeriode) * 100) / 100;
@@ -994,7 +981,7 @@ async function ecranIk() {
           `Calcul : barème kilométrique fiscal (véhicule de ${rv.cv || 5} CV) appliqué au cumul des km professionnels depuis le 1er janvier ; l'indemnité de la période est la différence entre le barème au dernier jour de la période et le barème la veille du premier jour. La somme des périodes est égale au barème de l'année.`,
         ],
       });
-      if (!rv.nom || !rv.immat) toast('PDF prêt. Pense à compléter ton identité et ton véhicule dans Compte.');
+      if (!rv.nom || !rv.immat) toast('PDF prêt. Pense à remplir la fiche superviseur (onglet Compte) : société, SIRET, véhicule.');
       await partager(`releve-ik-${p.cle}.pdf`, blob, 'application/pdf');
     } catch (err) { toast('PDF impossible : ' + err.message); }
     finally { b.disabled = false; b.textContent = 'PDF'; }

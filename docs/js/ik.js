@@ -84,6 +84,11 @@ export function periodeSemaine(aaaammjj) {
   return { type: 'semaine', cle: iso(lundi), debut: iso(lundi), fin: iso(dim), libelle: `du ${f(lundi)} au ${f(dim)} ${dim.getFullYear()}` };
 }
 
+/** Année civile complète. */
+export function periodeAnnee(aaaa) {
+  return { type: 'annee', cle: String(aaaa), debut: `${aaaa}-01-01`, fin: `${aaaa}-12-31`, libelle: `année ${aaaa}` };
+}
+
 /** Période entre deux dates choisies (incluses), dans une même année civile. */
 export function periodeLibre(debut, fin) {
   const f = (j) => new Date(j + 'T12:00').toLocaleDateString('fr-FR');
@@ -92,6 +97,7 @@ export function periodeLibre(debut, fin) {
 
 export function decaler(p, n) {
   if (p.type === 'libre') return p;
+  if (p.type === 'annee') return periodeAnnee(Number(p.cle) + n);
   if (p.type === 'mois') {
     const [a, m] = p.cle.split('-').map(Number);
     const d = new Date(a, m - 1 + n, 1);
