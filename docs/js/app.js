@@ -28,7 +28,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
-const VERSION = '3.1';
+const VERSION = '3.2';
 const SEUIL = 90; // px de glissement pour supprimer
 // Glisser une course : la supprime ; dans la liste des supprimées, la restaure.
 function activerGlissement(liste, restaurer = false) {
@@ -331,11 +331,11 @@ function champsHtml(c, reg) {
 }
 
 function resultatHtml(c, reg) {
-  if (c.kmCalcules == null) return `<div class="card"><div class="sm">Km pas encore calculés.</div></div>`;
+  if (c.kmCalcules == null && !c.kmManuels) return `<div class="card"><div class="sm">Km pas encore calculés.</div></div>`;
   const d = deriver(c, reg);
   const estFrere = !estChauffeur() && (c._frere != null ? c._frere : (!c.chauffeur || c.chauffeur === reg.frere));
   return `<div class="card"><h2>Calcul</h2>
-    <div class="kv"><span>Km de course${c.kmConfirmes != null && c.kmConfirmes !== '' ? ' (confirmés)' : ' (par la route)'}</span><span>${km(d.kmCourseRetenus)}</span></div>
+    <div class="kv"><span>Km de course${c.kmManuels ? ' (saisis à la main, adresse hors liste)' : c.kmConfirmes != null && c.kmConfirmes !== '' ? ' (confirmés)' : ' (par la route)'}</span><span>${km(d.kmCourseRetenus)}</span></div>
     ${c.kmIndicatif ? `<div class="kv"><span>Km indiqués par l'assisteur</span><span>${km(c.kmIndicatif)}</span></div>` : ''}
     <div class="kv"><span>Créneau</span><span><span class="pill p-${d.creneau}">${d.creneau}</span></span></div>
     <div class="kv"><span>Frais d'approche ${c.dansPeriph ? '(dans le périph)' : `(${km(c.kmCentre)} du centre)`}</span><span>${eur(d.approche)}${d.approcheNote ? ` <span class="xs">${esc(d.approcheNote)}</span>` : ''}</span></div>
@@ -369,22 +369,45 @@ async function ecranFiche() {
     <div class="card">${champsHtml(c, reg)}</div>
     <div id="resultat">${resultatHtml(c, reg)}</div>
     <div id="msg"></div>
+    <div class="card" id="kmMain" hidden><h2>Km saisis à la main</h2>
+      <div class="alerte" style="margin-bottom:10px">Adresse hors liste : les km ne peuvent pas être calculés. Saisis-les d'après le compteur ou le GPS, puis confirme.</div>
+      <label class="f"><span>Km de la course (prise en charge → dépose)</span><input id="kmmCourse" inputmode="decimal"></label>
+      ${!estChauffeur() ? `<div id="kmmIk" class="g2"><label class="f"><span>Domicile → prise en charge</span><input id="kmmAller" inputmode="decimal"></label>
+      <label class="f"><span>Dépose → domicile</span><input id="kmmRetour" inputmode="decimal"></label></div>` : ''}
+      <label class="chk"><input type="checkbox" id="kmmOk"> Je confirme ces km</label></div>
     <button class="btn sec" id="calculer">Calculer les km</button>
     <button class="btn" id="enregistrer">Enregistrer la course</button>`;
   $('#calculer').onclick = () => calculer(c);
+  const nombre = (id) => { const el = $('#' + id); if (!el) return null; const v = parseFloat(el.value.replace(',', '.')); return Number.isNaN(v) || v < 0 ? null : v; };
   $('#enregistrer').onclick = async () => {
     lireChamps(c);
     if (!c.date || !c.heure || !c.depart || !c.arrivee) return toast('Date, heure, départ et arrivée sont obligatoires.');
-    if (c.kmCalcules == null || c._calculPour !== c.depart + '|' + c.arrivee) {
-      const ok = await calculer(c);
-      if (!ok && !confirm('Les km n\'ont pas pu être calculés. Enregistrer quand même ?')) return;
+    let calculOk = c.kmCalcules != null && c._calculPour === c.depart + '|' + c.arrivee;
+    if (!calculOk) calculOk = await calculer(c);
+    // Adresse absente de la liste (introuvable ou reconnue avec peu de certitude) : km saisis et confirmés à la main
+    const horsListe = !calculOk || [c.departScore, c.arriveeScore].some((sc) => sc != null && sc < 0.6);
+    const bloc = $('#kmMain');
+    const frere = !estChauffeur() && (!c.chauffeur || c.chauffeur === reg.frere);
+    if (!horsListe) { bloc.hidden = true; c.kmManuels = false; }
+    else {
+      if ($('#kmmIk')) $('#kmmIk').hidden = !frere;
+      if (bloc.hidden) {
+        bloc.hidden = false; $('#msg').innerHTML = '';
+        bloc.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return toast('Adresse hors liste : saisis les km à la main, puis confirme.');
+      }
+      const kc = nombre('kmmCourse'), ka = nombre('kmmAller'), kr = nombre('kmmRetour');
+      if (kc == null) return toast('Saisis les km de la course.');
+      if (frere && (ka == null || kr == null)) return toast('Saisis aussi les km domicile → prise en charge et dépose → domicile.');
+      if (!$('#kmmOk').checked) return toast('Coche « Je confirme ces km ».');
+      Object.assign(c, { kmCalcules: null, kmCentre: null, dansPeriph: false, kmAller: frere ? ka : null, kmRetour: frere ? kr : null,
+        kmConfirmes: kmArrondi(kc), kmManuels: true, statut: 'confirmee' });
     }
-    const douteuses = [['départ', c.departScore], ['arrivée', c.arriveeScore]].filter(([, sc]) => sc != null && sc < 0.6).map(([n]) => n);
-    if (douteuses.length && !confirm(`Adresse de ${douteuses.join(' et ')} reconnue avec peu de certitude. Vérifie-la (ou choisis-la dans la liste en retapant le début).\n\nEnregistrer quand même ?`)) return;
     delete c._manquants; delete c._calculPour;
     Object.assign(c, deriver(c, reg));
     c.creeLe = new Date().toISOString();
     c.historique = [{ le: c.creeLe, par: auteur(), champ: 'Création', avant: '', apres: `depuis ${c.source}` }];
+    if (c.kmManuels) c.historique.push({ le: c.creeLe, par: auteur(), champ: 'Km confirmés', avant: '', apres: `${c.kmConfirmes} km saisis à la main (adresse hors liste)` });
     await courses.ecrire(c);
     toast('Course enregistrée.');
     etat.onglet = 'courses';
