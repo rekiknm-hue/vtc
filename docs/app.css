@@ -103,3 +103,5 @@ textarea{min-height:170px;resize:vertical}
 details.card summary{cursor:pointer;list-style:none}
 @media(prefers-reduced-motion:reduce){.voile,.feuille{transition:none}}
 .tbl tr.actuelle td{font-weight:700;color:var(--blue)}
+.sig{display:block;width:100%;background:#fff;border:1.5px dashed #c7cfdd;border-radius:12px;touch-action:none;cursor:crosshair}
+.sig-lib{display:block;font-size:13px;font-weight:600;color:var(--mut);margin:0 0 4px}

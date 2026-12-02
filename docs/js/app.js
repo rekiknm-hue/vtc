@@ -28,7 +28,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
-const VERSION = '2.3';
+const VERSION = '2.4';
 const SEUIL = 90; // px de glissement pour supprimer
 // Glisser une course : la supprime ; dans la liste des supprimées, la restaure.
 function activerGlissement(liste, restaurer = false) {
@@ -211,6 +211,17 @@ async function ecranCourses() {
   if ($('#sortirSuppr')) $('#sortirSuppr').onclick = () => { etat.voirSupprimees = false; rendre(); };
   if ($('#voirSuppr')) $('#voirSuppr').onclick = () => { etat.voirSupprimees = !etat.voirSupprimees; rendre(); };
   if (!estChauffeur()) activerGlissement(mois, !!etat.voirSupprimees);
+}
+
+/** Ville du domicile du superviseur (pour « Fait à »). */
+function villeDomicile(reg) {
+  const d = reg.domicile;
+  if (!d) return '';
+  for (const x of [d.label, d.adresse]) {
+    const m = String(x || '').match(/\d{5}\s+(.+)$/);
+    if (m) return m[1].trim();
+  }
+  return '';
 }
 
 function ville(adr) {
@@ -630,6 +641,33 @@ function ecranCompteChauffeur() {
   $('#deco').onclick = () => confirm('Se déconnecter ? Il faudra le lien et le code pour revenir.') && deconnexion();
 }
 
+/** Zone où l'on signe au doigt. valeur() renvoie une image PNG (texte « data: ») ou '' si vide. */
+function padSignature(canvas, initiale) {
+  const ratio = window.devicePixelRatio || 1;
+  const larg = canvas.clientWidth || 300, haut = Math.round(larg / 3);
+  canvas.style.height = haut + 'px';
+  canvas.width = Math.round(larg * ratio); canvas.height = Math.round(haut * ratio);
+  const ctx = canvas.getContext('2d');
+  ctx.scale(ratio, ratio); ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#111827';
+  let vide = !initiale, dessin = false, modifie = false;
+  if (initiale) { const img = new Image(); img.onload = () => ctx.drawImage(img, 0, 0, larg, haut); img.src = initiale; }
+  const pos = (e) => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  canvas.addEventListener('pointerdown', (e) => { dessin = true; canvas.setPointerCapture(e.pointerId); const [x, y] = pos(e); ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 0.1, y + 0.1); ctx.stroke(); vide = false; modifie = true; });
+  canvas.addEventListener('pointermove', (e) => { if (!dessin) return; const [x, y] = pos(e); ctx.lineTo(x, y); ctx.stroke(); });
+  const fin = () => { dessin = false; };
+  canvas.addEventListener('pointerup', fin); canvas.addEventListener('pointercancel', fin);
+  return {
+    effacer() { ctx.clearRect(0, 0, larg, haut); vide = true; modifie = true; },
+    valeur() {
+      if (vide) return '';
+      if (!modifie) return initiale;
+      const c = document.createElement('canvas'); c.width = 600; c.height = 200; // taille fixe : image légère
+      c.getContext('2d').drawImage(canvas, 0, 0, 600, 200);
+      return c.toDataURL('image/png');
+    },
+  };
+}
+
 function ecranCompte() {
   const reg = reglages();
   const rv = { ...{ nom: '', societe: '', siret: '', modele: '', immat: '', cv: '5' }, ...(reg.releve || {}) };
@@ -649,7 +687,11 @@ function ecranCompte() {
       <label class="f"><span>SIRET</span><input id="rvSiret" inputmode="numeric" value="${esc(rv.siret)}"></label></div>
       <label class="f"><span>Véhicule (marque et modèle, carte grise D.1 / D.3)</span><input id="rvModele" value="${esc(rv.modele)}" placeholder="ex. Toyota Auris hybride"></label>
       <div class="g2"><label class="f"><span>Immatriculation</span><input id="rvImmat" value="${esc(rv.immat)}" autocapitalize="characters" placeholder="AB-123-CD"></label>
-      <label class="f"><span>Puissance fiscale (CV, carte grise P.6)</span><input id="rvCv" inputmode="numeric" value="${esc(rv.cv)}"></label></div></div>
+      <label class="f"><span>Puissance fiscale (CV, carte grise P.6)</span><input id="rvCv" inputmode="numeric" value="${esc(rv.cv)}"></label></div>
+      <div class="f"><span class="sig-lib">Signature (dessine-la avec le doigt)</span>
+        <canvas id="sig" class="sig" aria-label="Zone de signature"></canvas>
+        <div class="row" style="margin-top:6px"><span class="xs" id="sigEtat">${rv.signature ? 'Signature enregistrée. Elle est reportée sur le PDF.' : 'Pas encore de signature.'}</span>
+        <button class="btn lien" id="sigEffacer" style="width:auto;min-height:36px;padding:4px 8px">Effacer</button></div></div></div>
     <div class="card"><h2>Frais d'approche des chauffeurs</h2>
       <label class="f"><span>Point « Nantes centre »</span><input id="centre" value="${esc(reg.centre.adresse)}"></label>
       ${reg.centre.label ? `<div class="lbl">Trouvé : ${esc(reg.centre.label)}</div>` : ''}
@@ -667,6 +709,9 @@ function ecranCompte() {
     ${partage ? '<button class="btn warn" id="deco" style="margin-top:4px">Se déconnecter</button>' : ''}
     <div class="xs" style="text-align:center;margin-top:12px">Version ${VERSION} · ${partage ? 'base partagée' : 'données sur ce téléphone uniquement'}</div>`;
   if (partage) $('#deco').onclick = () => confirm('Se déconnecter ?') && deconnexion();
+  const sig = padSignature($('#sig'), rv.signature || '');
+  $('#sigEffacer').onclick = () => { sig.effacer(); $('#sigEtat').textContent = 'Signature effacée : appuie sur Enregistrer pour valider.'; };
+  $('#sig').addEventListener('pointerup', () => { $('#sigEtat').textContent = 'Appuie sur Enregistrer pour garder cette signature.'; });
   $('#enreg').onclick = async () => {
     const r = reglages();
     const adr = $('#dom').value.trim();
@@ -678,7 +723,7 @@ function ecranCompte() {
     const im = formaterImmat($('#rvImmat').value);
     if (siret && !siretValide(siret)) { $('#msg').innerHTML = '<div class="alerte erreur">SIRET invalide (clé de contrôle).</div>'; return; }
     if ($('#rvImmat').value.trim() && !im.ok) { $('#msg').innerHTML = '<div class="alerte erreur">Immatriculation non reconnue (format AB-123-CD).</div>'; return; }
-    r.releve = { nom: $('#rvNom').value.trim(), societe: $('#rvSoc').value.trim(), siret, modele: $('#rvModele').value.trim(), immat: im.ok ? im.texte : '', cv: $('#rvCv').value.trim() };
+    r.releve = { nom: $('#rvNom').value.trim(), societe: $('#rvSoc').value.trim(), siret, modele: $('#rvModele').value.trim(), immat: im.ok ? im.texte : '', cv: $('#rvCv').value.trim(), signature: sig.valeur() };
     try {
       if (adr && (!r.domicile || r.domicile.adresse !== adr || r.domicile.lat == null)) {
         const g = await geocoder(adr);
@@ -960,6 +1005,8 @@ async function ecranIk() {
       const blob = await pdfReleve({
         titre: 'RELEVÉ DES INDEMNITÉS KILOMÉTRIQUES',
         periode: { libelle: p.libelle, du: jfr(p.debut), au: jfr(p.fin) }, edite: new Date().toLocaleDateString('fr-FR'),
+        signature: rv.signature || '',
+        faitA: villeDomicile(reg), faitLe: new Date().toLocaleDateString('fr-FR'),
         beneficiaire: { nom: rv.nom, societe: rv.societe, siret: rv.siret ? rv.siret.replace(/(\d{3})(\d{3})(\d{3})(\d{5})/, '$1 $2 $3 $4') : '' },
         vehicule: { modele: rv.modele, immat: rv.immat, cv: rv.cv },
         compteur: r.compteur,

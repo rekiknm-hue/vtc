@@ -43,3 +43,4 @@
 - Km arrondis au km le plus proche (,0-,4 en dessous ; ,5-,9 au-dessus) pour montants, IK, affichage et exports. Distances brutes gardées en base. Paliers d’approche : distance exacte, sans arrondi (confirmé par le frère le 02/12 17h33).
 - IK par période = barème(cumul fin) − barème(cumul début) : le taux suit la tranche du cumul annuel, total des mois = barème officiel (décision Naïm 02/12 17h41). Remplace le taux fixe 0,427.
 - PDF IK : mise en page pro (bénéficiaire, société, SIRET, véhicule, détail aller/course/retour, calcul au barème, attestation signée) ; périodes Mois et Année (correction Naïm : pas de dates libres ni de semaine). Fiche superviseur (société, SIRET, véhicule, CV, immat) dans Compte.
+- Attestation du PDF IK : « Fait à » = ville du domicile du superviseur, « Le » = date de génération, signature dessinée au doigt dans la fiche superviseur (reglages.releve.signature, PNG 600×200).

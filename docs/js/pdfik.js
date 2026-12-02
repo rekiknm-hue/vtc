@@ -152,16 +152,29 @@ export async function pdfReleve(d) {
   y += 4;
 
   // ---------- Attestation ----------
-  if (y + 38 > BAS) nouvellePage();
-  trait(C.marine); doc.setLineWidth(0.4); doc.roundedRect(G, y, L, 36, 2, 2, 'S');
+  if (y + 46 > BAS) nouvellePage();
+  trait(C.marine); doc.setLineWidth(0.4); doc.roundedRect(G, y, L, 44, 2, 2, 'S');
   police('bold', 9); couleur(C.marine); texte('ATTESTATION', G + 4, y + 6);
   police('normal', 8.5); couleur(C.encre);
   const att = doc.splitTextToSize(t(`Je soussigné(e) ${d.beneficiaire.nom || '............................................'}, certifie sur l'honneur l'exactitude des déplacements professionnels figurant sur ce relevé, effectués avec le véhicule désigné ci-dessus, dont je dispose à titre personnel.`), L - 8);
   doc.text(att, G + 4, y + 12);
-  police('normal', 8.5); couleur(C.gris);
-  texte('Fait à : ..................................', G + 4, y + 29); texte('Le : ......../......../............', G + 68, y + 29);
-  texte('Signature :', G + 122, y + 22);
-  trait(C.ligne); doc.setLineWidth(0.3); doc.rect(G + 122, y + 24, L - 126, 9);
+  const champ = (lib, val, x, yy) => {
+    police('normal', 8.5); couleur(C.gris); texte(lib, x, yy);
+    police(val ? 'bold' : 'normal', 9); couleur(val ? C.encre : C.gris); texte(val || '..............................', x + doc.getTextWidth(t(lib)) + 2, yy);
+  };
+  champ('Fait à :', d.faitA, G + 4, y + 27);
+  champ('Le :', d.faitLe, G + 4, y + 34);
+  police('normal', 8.5); couleur(C.gris); texte('Signature :', G + 112, y + 22);
+  const sx = G + 112, sy = y + 24, sw = 66, sh = 17;
+  trait(C.ligne); doc.setLineWidth(0.3); doc.rect(sx, sy, sw, sh);
+  if (d.signature) {
+    try {
+      const p = doc.getImageProperties(d.signature);
+      const k = Math.min((sw - 2) / p.width, (sh - 2) / p.height);
+      const w = p.width * k, h = p.height * k;
+      doc.addImage(d.signature, 'PNG', sx + (sw - w) / 2, sy + (sh - h) / 2, w, h, 'signature', 'FAST');
+    } catch { /* image illisible : le cadre reste vide */ }
+  }
 
   // ---------- Pied de page ----------
   const nb = doc.getNumberOfPages();
