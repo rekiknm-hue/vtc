@@ -1,0 +1,46 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { creneau, fraisApproche, montantChauffeur, kmIk, baremeIk5cv } from '../docs/js/calc.js';
+
+test('créneau selon l\'heure de prise en charge', () => {
+  assert.equal(creneau('06:59'), 'nuit');
+  assert.equal(creneau('07:00'), 'jour');
+  assert.equal(creneau('19:59'), 'jour');
+  assert.equal(creneau('20:00'), 'nuit');
+  assert.equal(creneau('00:30'), 'nuit');
+});
+
+test('frais d\'approche par tranche', () => {
+  assert.equal(fraisApproche(true, 3).montant, 5);
+  assert.equal(fraisApproche(false, 9).montant, 7);
+  assert.equal(fraisApproche(false, 15).montant, 10);
+  assert.equal(fraisApproche(false, 19.9).montant, 10);
+  assert.equal(fraisApproche(false, 20).montant, 15);
+  assert.equal(fraisApproche(false, 25).montant, 15);
+  const loin = fraisApproche(false, 31);
+  assert.equal(loin.montant, 15);
+  assert.match(loin.note, /recalculer/);
+});
+
+test('montant : approche + km × tarif, ou minimum du créneau', () => {
+  assert.equal(montantChauffeur({ heure: '10:00', kmCourse: 20, approche: 7 }).montant, 38); // 7 + 20 × 1,55
+  assert.equal(montantChauffeur({ heure: '22:00', kmCourse: 20, approche: 7 }).montant, 50.2); // 7 + 20 × 2,16
+  assert.equal(montantChauffeur({ heure: '10:00', kmCourse: 5, approche: 5 }).montant, 18.18); // 12,75 < minimum jour
+  assert.equal(montantChauffeur({ heure: '23:00', kmCourse: 5, approche: 5 }).montant, 27.27); // 15,80 < minimum nuit
+});
+
+test('DPR : minimum seul, sans approche', () => {
+  assert.equal(montantChauffeur({ heure: '10:00', kmCourse: 50, approche: 15, dpr: true }).montant, 18.18);
+  assert.equal(montantChauffeur({ heure: '21:00', kmCourse: 50, approche: 15, dpr: true }).montant, 27.27);
+});
+
+test('km IK : domicile → PEC + course + dépose → domicile', () => {
+  assert.equal(kmIk({ kmAller: 8.2, kmCourse: 20.5, kmRetour: 11.1 }), 39.8);
+  assert.equal(kmIk({ kmAller: 8, kmCourse: 20, kmRetour: 11, dpr: true }), 16); // aller-retour à la PEC
+});
+
+test('barème 5 CV', () => {
+  assert.equal(baremeIk5cv(4000), 2544);
+  assert.equal(baremeIk5cv(10000), 4965);
+  assert.equal(baremeIk5cv(100000), 42700);
+});

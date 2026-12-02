@@ -22,3 +22,16 @@
 |---|---|---|
 | 01/12/2026 | Pas de validation par un comptable : les règles de calcul (trajets domicile, retour base à 1 h, km de pause en Perso) sont validées par Naïm et son frère. Risque accepté : contestation en contrôle, couvert par une note de méthode jointe au PDF. | Naïm |
 | 01/12/2026 | Archivage : dossier mensuel (PDF IK, CSV, traces GPS compressées, photo compteur) envoyé automatiquement sur le Google Drive du frère à chaque clôture ; 3 derniers mois gardés sur le téléphone ; conservation ≥ 4 ans ; sauvegarde quotidienne légère sur le même Drive. Proposé, à confirmer en spécification. | Claude, accord de principe de Naïm |
+
+## Décisions du 02/12/2026
+| Date | Décision | Par |
+|---|---|---|
+| 02/12/2026 | Pivot : plus de suivi GPS. Web app de relevé de courses (capture → fiche → km et montant). La preuve de concept Android est mise de côté. | Naïm |
+| 02/12/2026 | Km IK : domicile → prise en charge + km de course + dépose → domicile pour chaque mission. Risque URSSAF signalé et accepté. | Naïm |
+| 02/12/2026 | Trajet scolaire = mission d'assistance (mêmes règles). | Naïm |
+| 02/12/2026 | Sections 1 à 4 de la fiche v3 validées. **Dérogation** : pas de spec détaillée ni de PoC séparée, V1 utilisable par le frère au plus tard le vendredi 04/12. | Naïm |
+| 02/12/2026 | Pas d'IA payante : lecture des captures par OCR gratuit dans le téléphone (Tesseract) + règles par format. Nouveau format = nouvelle règle. | Naïm |
+| 02/12/2026 | Adresses et itinéraires : services publics de l'IGN (Géoplateforme), gratuits et sans clé. Clé OpenRouteService facultative en secours, saisie dans l'appli, jamais dans le dépôt. | Claude |
+| 02/12/2026 | Hébergement GitHub Pages (dossier `docs/`). V1 : données stockées dans le téléphone du frère + sauvegarde à exporter. Base en ligne ajoutée avec les comptes chauffeurs. | Claude |
+| 02/12/2026 | Données client : ni nom, ni téléphone, ni date de naissance, ni capture brute enregistrés. | Naïm |
+| 02/12/2026 | « Dans le périphérique » approché par un rayon autour du point « Nantes centre » (4,5 km par défaut, réglable) ; frais d'approche modifiables sur chaque course. DPR : km IK = aller-retour domicile ↔ prise en charge. | Claude, à confirmer par Naïm |

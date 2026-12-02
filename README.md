@@ -1,4 +1,17 @@
-# Tracker · preuve de concept (phase 3)
+# Relevé de courses · web app (V1)
+
+Adresse de l'appli : https://rekiknm-hue.github.io/vtc/ (iPhone : Safari → Partager → « Sur l'écran d'accueil »).
+
+- Ajout d'une course par **capture d'écran** (fiche Comet, SMS d'assisteur) ou **texte collé** : lecture dans le téléphone, gratuite, sans IA.
+- Calcul par la route (services publics IGN) : km domicile → prise en charge, km de course, km dépose → domicile, **km IK**, créneau jour / nuit, frais d'approche, **montant dû au chauffeur**.
+- Liste du mois, confirmation des km réels, **DPR**, modification avec **historique** (rien ne s'efface), annulation, export tableur (CSV) et sauvegarde.
+- Données sur le téléphone (V1). Aucune clé ni donnée client dans ce dépôt.
+
+Code : `docs/` (HTML + JavaScript, sans compilation). Règles de lecture : `docs/js/parse.js`. Règles de calcul : `docs/js/calc.js`. Tests : `npm test`.
+
+---
+
+# Archive : Tracker · preuve de concept Android (mise de côté le 02/12/2026)
 
 Appli Android de test. Objectif : vérifier sur un vrai téléphone que le suivi GPS tient une journée de VTC.
 Ce n'est **pas** la V1 : pas de clôture, pas d'import Uber/Bolt, pas de calcul d'IK.

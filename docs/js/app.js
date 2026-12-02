@@ -1,0 +1,549 @@
+// Écrans de l'appli : liste des courses, ajout (capture ou texte collé), fiche, détail, réglages.
+import { analyser } from './parse.js';
+import { creneau, fraisApproche, montantChauffeur, kmIk, kmCourseRetenus, volOiseau } from './calc.js';
+import { geocoder, distanceRoute } from './geo.js';
+import { courses, reglages, enregistrerReglages, nouvelId } from './store.js';
+
+const $ = (s, r = document) => r.querySelector(s);
+const vue = $('#vue');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const eur = (x) => (x == null || Number.isNaN(x) ? '—' : x.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €');
+const km = (x) => (x == null || x === '' || Number.isNaN(+x) ? '—' : (+x).toLocaleString('fr-FR', { maximumFractionDigits: 1 }) + ' km');
+const aujourdhui = () => new Date().toLocaleDateString('sv-SE'); // AAAA-MM-JJ, heure locale
+const AUTEUR = 'Superviseur'; // V1 : un seul utilisateur ; les chauffeurs arrivent avec les comptes
+
+let etat = { onglet: 'courses', ecran: 'courses', mois: aujourdhui().slice(0, 7), brouillon: null, idDetail: null };
+
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg; t.classList.add('on');
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 2600);
+}
+
+function entete(titre, retour) {
+  $('#titre').textContent = titre;
+  $('#retour').hidden = !retour;
+  $('#retour').onclick = retour || null;
+  document.querySelectorAll('.tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.onglet === etat.onglet)));
+}
+
+function aller(ecran, extra = {}) {
+  etat = { ...etat, ...extra, ecran };
+  window.scrollTo(0, 0);
+  rendre();
+}
+
+document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => {
+  etat.onglet = b.dataset.onglet;
+  aller(b.dataset.onglet, { brouillon: null });
+}));
+
+// ---------- Calculs d'une course ----------
+
+/** Valeurs dérivées (montant, km IK, créneau…) à partir des champs saisis. */
+function deriver(c, reg) {
+  const kmC = kmCourseRetenus(c);
+  const fa = c.approcheManuelle != null && c.approcheManuelle !== ''
+    ? { montant: Number(c.approcheManuelle), note: 'saisi à la main' }
+    : fraisApproche(c.dansPeriph, c.kmCentre);
+  const m = montantChauffeur({ heure: c.heure, kmCourse: kmC, approche: fa.montant, dpr: c.dpr });
+  const estFrere = !c.chauffeur || c.chauffeur === reg.frere;
+  return {
+    creneau: creneau(c.heure),
+    kmCourseRetenus: kmC,
+    approche: fa.montant,
+    approcheNote: fa.note,
+    montant: c.statut === 'annulee' ? 0 : m.montant,
+    montantDetail: m.detail,
+    kmIk: estFrere && c.statut !== 'annulee' ? kmIk({ kmAller: c.kmAller, kmCourse: kmC, kmRetour: c.kmRetour, dpr: c.dpr }) : 0,
+  };
+}
+
+/** Géocode les adresses et calcule les distances par la route. Modifie c. */
+async function calculerTrajets(c, reg) {
+  if (!reg.domicile || reg.domicile.lat == null) throw new Error('Adresse du domicile à saisir dans Réglages.');
+  const [dep, arr] = await Promise.all([geocoder(c.depart), geocoder(c.arrivee)]);
+  c.departTrouve = dep ? dep.label : null;
+  c.arriveeTrouvee = arr ? arr.label : null;
+  c.departScore = dep ? dep.score : null;
+  c.arriveeScore = arr ? arr.score : null;
+  if (!dep || !arr) throw new Error(!dep ? 'Adresse de départ introuvable.' : "Adresse d'arrivée introuvable.");
+  let centre = reg.centre;
+  if (centre.lat == null) {
+    const g = await geocoder(centre.adresse);
+    if (g) { centre = { ...centre, ...g }; reg.centre = centre; enregistrerReglages(reg); }
+  }
+  const dom = reg.domicile;
+  const [aller, course, retour, kc] = await Promise.all([
+    distanceRoute(dom, dep, reg.cleOrs),
+    distanceRoute(dep, arr, reg.cleOrs),
+    distanceRoute(arr, dom, reg.cleOrs),
+    centre.lat != null ? distanceRoute(centre, dep, reg.cleOrs) : Promise.resolve(null),
+  ]);
+  Object.assign(c, { kmAller: aller, kmCalcules: course, kmRetour: retour, kmCentre: kc });
+  c.dansPeriph = centre.lat != null ? volOiseau(centre, dep) <= Number(reg.rayonPeriph) : false;
+  c.calculeLe = new Date().toISOString();
+}
+
+// ---------- Liste des courses ----------
+
+async function ecranCourses() {
+  entete('Courses');
+  $('#action').innerHTML = '';
+  const reg = reglages();
+  const toutes = (await courses.tout()).sort((a, b) => (b.date + b.heure).localeCompare(a.date + a.heure));
+  const mois = toutes.filter((c) => (c.date || '').startsWith(etat.mois));
+  const [a, m] = etat.mois.split('-').map(Number);
+  const libMois = new Date(a, m - 1, 1).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+
+  let kmIkMois = 0;
+  const parChauffeur = {};
+  let aConfirmer = 0;
+  for (const c of mois) {
+    const d = deriver(c, reg);
+    kmIkMois += d.kmIk;
+    if (c.statut !== 'annulee') {
+      const n = c.chauffeur || reg.frere;
+      parChauffeur[n] = parChauffeur[n] || { nb: 0, montant: 0 };
+      parChauffeur[n].nb++; parChauffeur[n].montant += d.montant;
+      if (c.statut === 'a_confirmer' && c.date <= aujourdhui()) aConfirmer++;
+    }
+  }
+
+  let html = `<div class="mois"><button data-mois="-1" aria-label="Mois précédent">‹</button><b>${esc(libMois)}</b><button data-mois="1" aria-label="Mois suivant">›</button></div>`;
+  if (!reg.domicile) html += `<div class="alerte">Commence par saisir l'adresse du domicile dans <b>Réglages</b> : elle sert au calcul des km.</div>`;
+  if (aConfirmer) html += `<div class="alerte">${aConfirmer} course${aConfirmer > 1 ? 's' : ''} à confirmer (km de course réels ou DPR).</div>`;
+  html += `<div class="card"><div class="row"><div><div class="xs">Km IK du mois (${esc(reg.frere)})</div><div class="big">${km(Math.round(kmIkMois * 10) / 10)}</div></div>
+    <div style="text-align:right"><div class="xs">Courses</div><div class="big">${mois.filter((c) => c.statut !== 'annulee').length}</div></div></div>`;
+  const noms = Object.keys(parChauffeur);
+  if (noms.length) {
+    html += `<div style="margin-top:8px">` + noms.map((n) => `<div class="kv"><span>${esc(n)} · ${parChauffeur[n].nb} course${parChauffeur[n].nb > 1 ? 's' : ''}</span><span>${eur(Math.round(parChauffeur[n].montant * 100) / 100)} HT</span></div>`).join('') + `</div>`;
+  }
+  html += `</div>`;
+
+  if (!mois.length) {
+    html += `<div class="vide">Aucune course ce mois-ci.<br><br><button class="btn" data-aller="ajouter">Ajouter une course</button></div>`;
+  } else {
+    let jourCourant = '';
+    for (const c of mois) {
+      if (c.date !== jourCourant) {
+        jourCourant = c.date;
+        const lib = c.date ? new Date(c.date + 'T12:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }) : 'Sans date';
+        html += `<div class="jour">${esc(lib)}</div>`;
+      }
+      const d = deriver(c, reg);
+      const pill = c.statut === 'annulee' ? '<span class="pill p-ann">annulée</span>'
+        : c.dpr ? '<span class="pill p-dpr">DPR</span>'
+          : c.statut === 'confirmee' ? '<span class="pill p-ok">confirmée</span>' : '<span class="pill p-todo">à confirmer</span>';
+      html += `<button class="it" data-detail="${esc(c.id)}">
+        <div class="h">${esc(c.heure || '--:--')}</div>
+        <div class="grow"><div class="tr">${esc(ville(c.depart))} → ${esc(ville(c.arrivee))}</div>
+          <div class="xs">${esc(c.chauffeur || reg.frere)} · ${esc(c.ref || 'sans n°')} ${pill}</div></div>
+        <div class="right"><div class="amt">${eur(d.montant)}</div><div class="xs">${km(d.kmCourseRetenus)}</div></div>
+      </button>`;
+    }
+  }
+  html += `<button class="btn sec" data-export="csv" style="margin-top:16px">Exporter le mois (tableur)</button>`;
+  vue.innerHTML = html;
+}
+
+function ville(adr) {
+  const m = String(adr || '').match(/\d{5}\s+(.+)$/);
+  return m ? m[1] : String(adr || '?').slice(0, 24);
+}
+
+// ---------- Ajouter : capture ou texte collé ----------
+
+function ecranAjouter() {
+  entete('Nouvelle course');
+  $('#action').innerHTML = '';
+  vue.innerHTML = `
+    <label class="drop"><input type="file" accept="image/*" id="fichier">
+      <b>Choisir une capture d'écran</b>Fiche Comet ou SMS d'assisteur. La lecture se fait dans le téléphone.</label>
+    <div class="card"><h2>Ou coller le texte du SMS</h2>
+      <textarea id="texte" placeholder="Appui long dans le SMS → Copier, puis coller ici"></textarea>
+      <button class="btn" id="lireTexte" style="margin-top:10px">Lire le texte</button></div>
+    <button class="btn lien" id="manuel">Saisir à la main</button>
+    <div id="lecture"></div>`;
+  $('#fichier').addEventListener('change', async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    const zone = $('#lecture');
+    zone.innerHTML = `<div class="card"><div class="sm" id="etape">Préparation de la lecture…</div><div class="prog"><i id="barre"></i></div>
+      <div class="xs">La 1re lecture télécharge le moteur (≈ 5 Mo), ensuite c'est plus rapide.</div></div>`;
+    zone.scrollIntoView({ behavior: 'smooth' });
+    try {
+      const { lireCapture } = await import('./ocr.js');
+      const texte = await lireCapture(f, (p) => {
+        $('#etape') && ($('#etape').textContent = `Lecture de la capture… ${p} %`);
+        $('#barre') && ($('#barre').style.width = p + '%');
+      });
+      ouvrirFiche(analyser(texte));
+    } catch (err) {
+      zone.innerHTML = `<div class="alerte erreur">Lecture impossible : ${esc(err.message)}. Essaie de coller le texte, ou saisis à la main.</div>`;
+    }
+  });
+  $('#lireTexte').onclick = () => {
+    const t = $('#texte').value.trim();
+    if (!t) return toast('Colle d\'abord le texte du SMS.');
+    ouvrirFiche(analyser(t));
+  };
+  $('#manuel').onclick = () => ouvrirFiche({ source: 'Manuel', manquants: [] });
+}
+
+function ouvrirFiche(lu) {
+  const reg = reglages();
+  const c = {
+    id: nouvelId(), source: lu.source || 'Manuel', ref: lu.ref || '', assisteur: lu.assisteur || '',
+    date: lu.date || '', heure: lu.heure || '', depart: lu.depart || '', arrivee: lu.arrivee || '',
+    passagers: lu.passagers || '', kmIndicatif: lu.kmIndicatif || '', chauffeur: reg.frere,
+    kmAller: null, kmCalcules: null, kmRetour: null, kmCentre: null, dansPeriph: false,
+    approcheManuelle: null, kmConfirmes: null, dpr: false, statut: 'a_confirmer', historique: [],
+  };
+  c._manquants = lu.manquants || [];
+  if (!c.date) c.date = aujourdhui();
+  aller('fiche', { brouillon: c });
+}
+
+// ---------- Fiche (nouvelle course) et détail (course enregistrée) ----------
+
+function champsHtml(c, reg) {
+  const manque = (k) => (c._manquants || []).includes(k) ? ' manque' : '';
+  const chauffeurs = [reg.frere, ...reg.chauffeurs.filter((n) => n && n !== reg.frere)];
+  if (c.chauffeur && !chauffeurs.includes(c.chauffeur)) chauffeurs.push(c.chauffeur);
+  const lbl = (trouve, score) => trouve
+    ? `<div class="lbl${score != null && score < 0.5 ? ' ko' : ''}">Trouvé : ${esc(trouve)}${score != null && score < 0.5 ? ' (peu sûr, vérifie)' : ''}</div>` : '';
+  return `
+    <div class="g2">
+      <label class="f${manque('date')}"><span>Date</span><input type="date" name="date" value="${esc(c.date)}"></label>
+      <label class="f${manque('heure')}"><span>Heure de prise en charge</span><input type="time" name="heure" value="${esc(c.heure)}"></label>
+    </div>
+    <label class="f${manque('depart')}"><span>Départ (prise en charge)</span><input name="depart" value="${esc(c.depart)}" autocomplete="off"></label>
+    ${lbl(c.departTrouve, c.departScore)}
+    <label class="f${manque('arrivee')}"><span>Arrivée (dépose)</span><input name="arrivee" value="${esc(c.arrivee)}" autocomplete="off"></label>
+    ${lbl(c.arriveeTrouvee, c.arriveeScore)}
+    <div class="g2">
+      <label class="f"><span>N° de dossier</span><input name="ref" value="${esc(c.ref)}" autocapitalize="characters"></label>
+      <label class="f"><span>Assisteur</span><input name="assisteur" value="${esc(c.assisteur)}"></label>
+    </div>
+    <div class="g2">
+      <label class="f"><span>Chauffeur</span><select name="chauffeur">${chauffeurs.map((n) => `<option${n === c.chauffeur ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
+      <label class="f"><span>Passagers</span><input name="passagers" inputmode="numeric" value="${esc(c.passagers)}"></label>
+    </div>`;
+}
+
+function resultatHtml(c, reg) {
+  if (c.kmCalcules == null) return `<div class="card"><div class="sm">Km pas encore calculés.</div></div>`;
+  const d = deriver(c, reg);
+  const estFrere = !c.chauffeur || c.chauffeur === reg.frere;
+  return `<div class="card"><h2>Calcul</h2>
+    <div class="kv"><span>Km de course${c.kmConfirmes != null && c.kmConfirmes !== '' ? ' (confirmés)' : ' (par la route)'}</span><span>${km(d.kmCourseRetenus)}</span></div>
+    ${c.kmIndicatif ? `<div class="kv"><span>Km indiqués par l'assisteur</span><span>${km(c.kmIndicatif)}</span></div>` : ''}
+    <div class="kv"><span>Créneau</span><span><span class="pill p-${d.creneau}">${d.creneau}</span></span></div>
+    <div class="kv"><span>Frais d'approche ${c.dansPeriph ? '(dans le périph)' : `(${km(c.kmCentre)} du centre)`}</span><span>${eur(d.approche)}${d.approcheNote ? ` <span class="xs">${esc(d.approcheNote)}</span>` : ''}</span></div>
+    <div class="kv"><span>Montant dû au chauffeur (HT)</span><span class="amt">${eur(d.montant)}</span></div>
+    <div class="xs" style="margin:2px 0 8px">${esc(d.montantDetail)}</div>
+    ${estFrere ? `
+    <div class="kv"><span>Domicile → prise en charge</span><span>${km(c.kmAller)}</span></div>
+    <div class="kv"><span>Dépose → domicile</span><span>${km(c.kmRetour)}</span></div>
+    <div class="kv"><span><b>Km IK retenus</b></span><span>${km(d.kmIk)}</span></div>` : `<div class="xs">Course d'un autre chauffeur : pas de km IK pour ${esc(reg.frere)}.</div>`}
+  </div>`;
+}
+
+function lireChamps(c) {
+  vue.querySelectorAll('[name]').forEach((el) => {
+    let v = el.value.trim();
+    if (el.name === 'ref') v = v.toUpperCase();
+    c[el.name] = v;
+  });
+}
+
+async function ecranFiche() {
+  const c = etat.brouillon;
+  const reg = reglages();
+  entete('Vérifier la course', () => aller('ajouter', { brouillon: null }));
+  $('#action').innerHTML = '';
+  const nbManq = (c._manquants || []).length;
+  vue.innerHTML = `
+    <div class="alerte" style="${nbManq ? '' : 'background:#eff6ff;border-color:#bfdbfe;color:#1e3a8a'}">
+      ${c.source === 'Manuel' ? 'Saisie à la main.' : `Lu depuis ${esc(c.source)}. ${nbManq ? `${nbManq} champ${nbManq > 1 ? 's' : ''} à compléter.` : 'Vérifie les champs, puis calcule.'}`}
+      Le nom et le téléphone du client ne sont jamais enregistrés.</div>
+    <div class="card">${champsHtml(c, reg)}</div>
+    <div id="resultat">${resultatHtml(c, reg)}</div>
+    <div id="msg"></div>
+    <button class="btn sec" id="calculer">Calculer les km</button>
+    <button class="btn" id="enregistrer">Enregistrer la course</button>`;
+  $('#calculer').onclick = () => calculer(c);
+  $('#enregistrer').onclick = async () => {
+    lireChamps(c);
+    if (!c.date || !c.heure || !c.depart || !c.arrivee) return toast('Date, heure, départ et arrivée sont obligatoires.');
+    if (c.kmCalcules == null || c._calculPour !== c.depart + '|' + c.arrivee) {
+      const ok = await calculer(c);
+      if (!ok && !confirm('Les km n\'ont pas pu être calculés. Enregistrer quand même ?')) return;
+    }
+    delete c._manquants; delete c._calculPour;
+    Object.assign(c, deriver(c, reg));
+    c.creeLe = new Date().toISOString();
+    c.historique = [{ le: c.creeLe, par: AUTEUR, champ: 'Création', avant: '', apres: `depuis ${c.source}` }];
+    await courses.ecrire(c);
+    toast('Course enregistrée.');
+    etat.onglet = 'courses';
+    aller('courses', { brouillon: null, mois: c.date.slice(0, 7) });
+  };
+  if (c.depart && c.arrivee && c.kmCalcules == null && reg.domicile) calculer(c);
+}
+
+async function calculer(c) {
+  lireChamps(c);
+  const reg = reglages();
+  const msg = $('#msg'), btn = $('#calculer');
+  if (btn) { btn.disabled = true; btn.textContent = 'Calcul en cours…'; }
+  try {
+    await calculerTrajets(c, reg);
+    c._calculPour = c.depart + '|' + c.arrivee;
+    if (msg) msg.innerHTML = '';
+    return true;
+  } catch (e) {
+    if (msg) msg.innerHTML = `<div class="alerte erreur">${esc(e.message)} ${/introuvable/.test(e.message) ? 'Corrige l\'adresse puis relance.' : ''}</div>`;
+    return false;
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Recalculer les km'; }
+    const r = $('#resultat');
+    if (r) r.innerHTML = resultatHtml(c, reg);
+    // met à jour l'affichage « Trouvé : … » sous les adresses
+    if (etat.ecran === 'fiche') { const keep = { ...c }; etat.brouillon = keep; rendreChampsSeuls(keep); }
+  }
+}
+
+function rendreChampsSeuls(c) {
+  const carte = vue.querySelector('.card');
+  if (carte) carte.innerHTML = champsHtml(c, reglages());
+}
+
+// ---------- Détail : confirmer, DPR, modifier, historique ----------
+
+const LIB = { date: 'Date', heure: 'Heure', depart: 'Départ', arrivee: 'Arrivée', ref: 'N° de dossier', assisteur: 'Assisteur',
+  chauffeur: 'Chauffeur', passagers: 'Passagers', kmConfirmes: 'Km confirmés', dpr: 'DPR', statut: 'Statut', approcheManuelle: "Frais d'approche" };
+
+async function ecranDetail() {
+  const reg = reglages();
+  const c = await courses.lire(etat.idDetail);
+  if (!c) return aller('courses');
+  entete('Course', () => { etat.onglet = 'courses'; aller('courses'); });
+  $('#action').innerHTML = '';
+  const kmDefaut = c.kmConfirmes != null && c.kmConfirmes !== '' ? c.kmConfirmes : (c.kmCalcules ?? 0);
+  vue.innerHTML = `
+    ${c.statut === 'annulee' ? '<div class="alerte">Course annulée : elle reste dans l\'historique mais ne compte plus.</div>' : ''}
+    <div class="card"><h2>Confirmer après la course</h2>
+      <div class="seg"><button data-dpr="0" aria-pressed="${!c.dpr}">Course faite</button><button data-dpr="1" aria-pressed="${!!c.dpr}">DPR (client absent)</button></div>
+      <div id="zoneKm" ${c.dpr ? 'hidden' : ''}>
+        <div class="xs" style="text-align:center">Km de course réels (compteur)</div>
+        <div class="step"><button data-pas="-1" aria-label="moins 1 km">−</button><input id="kmConf" inputmode="decimal" value="${esc(String(kmDefaut).replace('.', ','))}"><button data-pas="1" aria-label="plus 1 km">+</button></div>
+        <div class="xs" style="text-align:center">Calculé par la route : ${km(c.kmCalcules)}</div>
+      </div>
+      <button class="btn" id="confirmer" style="margin-top:12px">${c.statut === 'confirmee' ? 'Mettre à jour' : 'Confirmer'}</button>
+    </div>
+    <div id="resultat">${resultatHtml(c, reg)}</div>
+    <div class="card"><h2>Modifier</h2>${champsHtml(c, reg)}
+      <label class="f"><span>Frais d'approche (laisser vide = automatique)</span><input name="approcheManuelle" inputmode="decimal" value="${esc(c.approcheManuelle ?? '')}"></label>
+      <div id="msg"></div>
+      <button class="btn sec" id="modifier">Enregistrer les modifications</button></div>
+    <div class="card"><h2>Historique</h2>${(c.historique || []).slice().reverse().map((h) => `
+      <div class="hist"><b>${esc(LIB[h.champ] || h.champ)}</b> ${h.avant !== '' && h.avant != null ? `: ${esc(h.avant)} → ` : ': '}${esc(h.apres)}
+      <div class="xs">${new Date(h.le).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })} · ${esc(h.par)}</div></div>`).join('')}</div>
+    ${c.statut === 'annulee'
+    ? '<button class="btn sec" id="annuler" data-v="a_confirmer">Rétablir la course</button>'
+    : '<button class="btn warn" id="annuler" data-v="annulee">Annuler la course (doublon, erreur)</button>'}`;
+
+  let dpr = !!c.dpr;
+  vue.querySelectorAll('[data-dpr]').forEach((b) => b.onclick = () => {
+    dpr = b.dataset.dpr === '1';
+    vue.querySelectorAll('[data-dpr]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    $('#zoneKm').hidden = dpr;
+  });
+  vue.querySelectorAll('[data-pas]').forEach((b) => b.onclick = () => {
+    const i = $('#kmConf');
+    const v = parseFloat(i.value.replace(',', '.')) || 0;
+    i.value = String(Math.max(0, Math.round(v + Number(b.dataset.pas)))).replace('.', ',');
+  });
+  $('#confirmer').onclick = async () => {
+    const v = parseFloat($('#kmConf').value.replace(',', '.'));
+    const nouv = { dpr, statut: c.statut === 'annulee' ? 'annulee' : 'confirmee' };
+    if (!dpr) {
+      if (Number.isNaN(v) || v < 0) return toast('Km invalides.');
+      nouv.kmConfirmes = Math.round(v * 10) / 10;
+    }
+    await sauver(c, nouv);
+    toast(dpr ? 'DPR enregistré.' : 'Course confirmée.');
+    rendre();
+  };
+  $('#modifier').onclick = async () => {
+    const copie = { ...c };
+    lireChamps(copie);
+    if (copie.approcheManuelle === '') copie.approcheManuelle = null;
+    else copie.approcheManuelle = Number(String(copie.approcheManuelle).replace(',', '.'));
+    const nouv = {};
+    for (const k of ['date', 'heure', 'depart', 'arrivee', 'ref', 'assisteur', 'chauffeur', 'passagers', 'approcheManuelle']) {
+      if (String(copie[k] ?? '') !== String(c[k] ?? '')) nouv[k] = copie[k];
+    }
+    if (!Object.keys(nouv).length) return toast('Aucune modification.');
+    if ('depart' in nouv || 'arrivee' in nouv) {
+      const essai = { ...c, ...nouv };
+      try { await calculerTrajets(essai, reg); } catch (e) {
+        $('#msg').innerHTML = `<div class="alerte erreur">${esc(e.message)}</div>`;
+        return;
+      }
+      for (const k of ['kmAller', 'kmCalcules', 'kmRetour', 'kmCentre', 'dansPeriph', 'departTrouve', 'arriveeTrouvee', 'departScore', 'arriveeScore', 'calculeLe']) c[k] = essai[k];
+    }
+    await sauver(c, nouv);
+    toast('Modifications enregistrées.');
+    rendre();
+  };
+  $('#annuler').onclick = async (e) => {
+    const v = e.target.dataset.v;
+    if (v === 'annulee' && !confirm('Annuler cette course ? Elle reste visible dans l\'historique.')) return;
+    await sauver(c, { statut: v });
+    rendre();
+  };
+}
+
+/** Enregistre des changements en les traçant dans l'historique (rien ne s'efface). */
+async function sauver(c, nouv) {
+  const reg = reglages();
+  const le = new Date().toISOString();
+  c.historique = c.historique || [];
+  for (const [k, v] of Object.entries(nouv)) {
+    const avant = c[k];
+    if (String(avant ?? '') === String(v ?? '')) continue;
+    const f = (x) => (typeof x === 'boolean' ? (x ? 'oui' : 'non') : k === 'statut' ? ({ a_confirmer: 'à confirmer', confirmee: 'confirmée', annulee: 'annulée' }[x] || x) : x ?? '');
+    c.historique.push({ le, par: AUTEUR, champ: k, avant: f(avant), apres: f(v) });
+    c[k] = v;
+  }
+  Object.assign(c, deriver(c, reg));
+  await courses.ecrire(c);
+}
+
+// ---------- Réglages ----------
+
+function ecranReglages() {
+  const reg = reglages();
+  entete('Réglages');
+  $('#action').innerHTML = '';
+  vue.innerHTML = `
+    <div class="card"><h2>Domicile (départ et retour des IK)</h2>
+      <label class="f"><span>Adresse du domicile</span><input id="dom" value="${esc(reg.domicile ? reg.domicile.adresse : '')}" placeholder="n°, rue, code postal, ville"></label>
+      ${reg.domicile && reg.domicile.label ? `<div class="lbl">Trouvé : ${esc(reg.domicile.label)}</div>` : ''}
+      <label class="f"><span>Nom affiché pour tes courses (IK)</span><input id="frere" value="${esc(reg.frere)}"></label></div>
+    <div class="card"><h2>Chauffeurs</h2>
+      <label class="f"><span>Un nom par ligne</span><textarea id="chauffeurs" style="min-height:110px">${esc(reg.chauffeurs.join('\n'))}</textarea></label></div>
+    <div class="card"><h2>Frais d'approche</h2>
+      <label class="f"><span>Point « Nantes centre »</span><input id="centre" value="${esc(reg.centre.adresse)}"></label>
+      ${reg.centre.label ? `<div class="lbl">Trouvé : ${esc(reg.centre.label)}</div>` : ''}
+      <label class="f"><span>« Dans le périphérique » = à moins de … km du centre (vol d'oiseau)</span><input id="rayon" inputmode="decimal" value="${esc(String(reg.rayonPeriph).replace('.', ','))}"></label>
+      <div class="xs">Le montant d'approche reste modifiable sur chaque course.</div></div>
+    <div class="card"><h2>Avancé</h2>
+      <label class="f"><span>Clé OpenRouteService (facultatif, secours des itinéraires)</span><input id="ors" value="${esc(reg.cleOrs)}" autocomplete="off" spellcheck="false"></label></div>
+    <div id="msg"></div>
+    <button class="btn" id="enreg">Enregistrer les réglages</button>
+    <div class="card" style="margin-top:16px"><h2>Sauvegarde</h2>
+      <div class="sm" style="margin-bottom:10px">Les courses sont gardées dans ce téléphone. Fais une sauvegarde chaque semaine (Fichiers ou Google Drive).
+      ${reg.derniereSauvegarde ? `<br>Dernière : ${new Date(reg.derniereSauvegarde).toLocaleDateString('fr-FR')}` : ''}</div>
+      <button class="btn sec" data-export="json">Sauvegarder toutes les courses</button>
+      <label class="btn sec" style="margin-top:10px">Restaurer une sauvegarde<input type="file" accept="application/json,.json" id="restaurer" hidden></label></div>
+    <div class="xs" style="text-align:center;margin-top:12px">Version 1.0 · données sur ce téléphone uniquement</div>`;
+  $('#enreg').onclick = async () => {
+    const r = reglages();
+    const adr = $('#dom').value.trim();
+    const cen = $('#centre').value.trim();
+    r.frere = $('#frere').value.trim() || 'Moi';
+    r.chauffeurs = $('#chauffeurs').value.split('\n').map((s) => s.trim()).filter(Boolean);
+    r.rayonPeriph = parseFloat($('#rayon').value.replace(',', '.')) || 4.5;
+    r.cleOrs = $('#ors').value.trim();
+    try {
+      if (adr && (!r.domicile || r.domicile.adresse !== adr || r.domicile.lat == null)) {
+        const g = await geocoder(adr);
+        if (!g) throw new Error('Adresse du domicile introuvable.');
+        r.domicile = { adresse: adr, ...g };
+      }
+      if (cen && (cen !== r.centre.adresse || r.centre.lat == null)) {
+        const g = await geocoder(cen);
+        if (!g) throw new Error('Point « Nantes centre » introuvable.');
+        r.centre = { adresse: cen, ...g };
+      }
+      enregistrerReglages(r);
+      toast('Réglages enregistrés.');
+      rendre();
+    } catch (e) {
+      $('#msg').innerHTML = `<div class="alerte erreur">${esc(e.message)}</div>`;
+    }
+  };
+  $('#restaurer').onchange = async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    try {
+      const j = JSON.parse(await f.text());
+      if (!Array.isArray(j.courses)) throw new Error('fichier non reconnu');
+      if (!confirm(`Remplacer les courses de ce téléphone par les ${j.courses.length} de la sauvegarde ?`)) return;
+      await courses.remplacerTout(j.courses);
+      if (j.reglages) enregistrerReglages({ ...reglages(), ...j.reglages });
+      toast('Sauvegarde restaurée.');
+    } catch (err) { toast('Restauration impossible : ' + err.message); }
+  };
+}
+
+// ---------- Exports ----------
+
+async function partager(nom, contenu, type) {
+  const fichier = new File([contenu], nom, { type });
+  if (navigator.canShare && navigator.canShare({ files: [fichier] })) {
+    try { await navigator.share({ files: [fichier], title: nom }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(fichier); a.download = nom;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+async function exporter(type) {
+  const reg = reglages();
+  const toutes = await courses.tout();
+  if (type === 'json') {
+    const r = { ...reg }; delete r.cleOrs; // la clé ne quitte pas le téléphone
+    await partager(`sauvegarde-courses-${aujourdhui()}.json`, JSON.stringify({ version: 1, exporteLe: new Date().toISOString(), reglages: r, courses: toutes }, null, 1), 'application/json');
+    reg.derniereSauvegarde = new Date().toISOString(); enregistrerReglages(reg);
+    return;
+  }
+  const mois = toutes.filter((c) => (c.date || '').startsWith(etat.mois)).sort((a, b) => (a.date + a.heure).localeCompare(b.date + b.heure));
+  const col = ['Date', 'Heure', 'N° dossier', 'Assisteur', 'Chauffeur', 'Départ', 'Arrivée', 'Km domicile→PEC', 'Km course', 'Km dépose→domicile', 'Km IK', 'Créneau', 'Approche €', 'Montant HT €', 'DPR', 'Statut'];
+  const num = (x) => (x == null || x === '' ? '' : String(x).replace('.', ','));
+  const lignes = mois.map((c) => {
+    const d = deriver(c, reg);
+    return [c.date, c.heure, c.ref, c.assisteur, c.chauffeur, c.depart, c.arrivee, num(c.kmAller), num(d.kmCourseRetenus), num(c.kmRetour), num(d.kmIk), d.creneau, num(d.approche), num(d.montant), c.dpr ? 'oui' : '', c.statut];
+  });
+  const csv = '﻿' + [col, ...lignes].map((l) => l.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(';')).join('\r\n');
+  await partager(`courses-${etat.mois}.csv`, csv, 'text/csv');
+}
+
+// ---------- Événements communs ----------
+
+vue.addEventListener('click', (e) => {
+  const t = e.target.closest('[data-detail],[data-aller],[data-mois],[data-export]');
+  if (!t) return;
+  if (t.dataset.detail) aller('detail', { idDetail: t.dataset.detail });
+  else if (t.dataset.aller) { etat.onglet = t.dataset.aller; aller(t.dataset.aller); }
+  else if (t.dataset.mois) {
+    const [a, m] = etat.mois.split('-').map(Number);
+    const d = new Date(a, m - 1 + Number(t.dataset.mois), 1);
+    aller('courses', { mois: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` });
+  } else if (t.dataset.export) exporter(t.dataset.export).catch((err) => toast('Export impossible : ' + err.message));
+});
+
+function rendre() {
+  const f = { courses: ecranCourses, ajouter: ecranAjouter, fiche: ecranFiche, detail: ecranDetail, reglages: ecranReglages }[etat.ecran];
+  Promise.resolve(f()).catch((e) => { vue.innerHTML = `<div class="alerte erreur">Erreur : ${esc(e.message)}</div>`; });
+}
+
+// Appli installée sur l'écran d'accueil : fonctionne aussi sans réseau (sauf calcul des km)
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+rendre();

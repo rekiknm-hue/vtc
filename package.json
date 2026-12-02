@@ -1,0 +1,7 @@
+{
+  "name": "releve-courses",
+  "private": true,
+  "type": "module",
+  "description": "Web app de relevé de courses (dossier docs/, servi par GitHub Pages)",
+  "scripts": { "test": "node --test tests/*.test.mjs" }
+}
