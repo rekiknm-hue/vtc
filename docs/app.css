@@ -121,3 +121,10 @@ details.card summary{cursor:pointer;list-style:none}
 .sig.verrou{touch-action:auto;cursor:default;border-style:solid;border-color:#e5e7eb;background:#fafafa}
 .chk{display:flex;align-items:center;gap:10px;font-weight:600;min-height:44px}
 .chk input{width:22px;height:22px;min-height:0;flex:none}
+.accueil{max-width:480px;margin:0 auto}
+.role{display:flex;flex-direction:column;align-items:center;gap:4px;width:100%;border:0;border-radius:20px;padding:26px 16px;margin-bottom:14px;color:#fff;font:inherit;cursor:pointer;box-shadow:0 6px 18px rgba(17,24,39,.12)}
+.role .ico{font-size:34px}.role b{font-size:22px}.role small{font-size:14px;opacity:.9}
+.role-sup{background:var(--blue)}.role-ch{background:var(--ok)}
+.btn.vert{background:var(--ok)}
+.card.bord-sup{border-top:4px solid var(--blue)}.card.bord-ch{border-top:4px solid var(--ok)}
+.tabs[hidden],[hidden]{display:none!important}

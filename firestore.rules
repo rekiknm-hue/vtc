@@ -8,10 +8,33 @@ rules_version = '2';
 //                                 jamais listable par un chauffeur.
 // - chauffeurs/{acces}/courses/{id} : courses du chauffeur. Le chauffeur (lien + code, accès actif)
 //                                 et le superviseur.
+// - comptes/{uid}               : marque un compte e-mail/mot de passe comme « chauffeur » (sinon = superviseur).
+// - invitations/{code}          : code d'invitation (8 caractères, usage unique) → fiche chauffeur.
+//                                 Lisible seulement par qui connaît le code exact ; jamais listable.
+// Une fiche rattachée à un compte (champ compte) n'est plus accessible que par ce compte et le superviseur :
+// l'ancien lien + code cesse de marcher.
 service cloud.firestore {
   match /databases/{database}/documents {
     function connecte() { return request.auth != null; }
-    function superviseur() { return connecte() && request.auth.token.firebase.sign_in_provider == 'password'; }
+    function parMotDePasse() { return connecte() && request.auth.token.firebase.sign_in_provider == 'password'; }
+    function compteChauffeur() { return exists(/databases/$(database)/documents/comptes/$(request.auth.uid)); }
+    function superviseur() { return parMotDePasse() && !compteChauffeur(); }
+
+    match /comptes/{uid} {
+      allow get: if connecte() && request.auth.uid == uid;
+      allow create: if parMotDePasse() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['role', 'creeLe']) && request.resource.data.role == 'chauffeur';
+    }
+
+    match /invitations/{code} {
+      function ficheInv(a) { return get(/databases/$(database)/documents/chauffeurs/$(a)).data; }
+      allow get: if connecte();
+      allow create: if superviseur() && request.resource.data.owner == request.auth.uid
+        && ficheInv(request.resource.data.acces).owner == request.auth.uid;
+      // le superviseur la retire ; le chauffeur l'efface une fois son compte rattaché (usage unique)
+      allow delete: if connecte() && (resource.data.owner == request.auth.uid
+        || ficheInv(resource.data.acces).get('compte', null) == request.auth.uid);
+    }
 
     match /espaces/{uid} {
       allow read, write: if superviseur() && request.auth.uid == uid;
@@ -22,10 +45,16 @@ service cloud.firestore {
 
     match /chauffeurs/{acces} {
       function fiche() { return get(/databases/$(database)/documents/chauffeurs/$(acces)).data; }
-      // le chauffeur lit sa fiche (il connaît l'identifiant exact)
-      allow get: if connecte();
-      // le superviseur liste et gère ses chauffeurs
-      allow list: if superviseur() && resource.data.owner == request.auth.uid;
+      function libreOuMoi(d) { return d.get('compte', null) == null || d.compte == request.auth.uid; }
+      // le chauffeur lit sa fiche (il connaît l'identifiant exact, ou c'est son compte)
+      allow get: if connecte() && (resource == null || libreOuMoi(resource.data) || resource.data.owner == request.auth.uid);
+      // le superviseur liste ses chauffeurs ; un compte chauffeur retrouve sa propre fiche
+      allow list: if (superviseur() && resource.data.owner == request.auth.uid)
+        || (connecte() && resource.data.get('compte', null) == request.auth.uid);
+      // rattacher son compte à une fiche libre et active (connaître l'identifiant = avoir le lien ou l'invitation)
+      allow update: if compteChauffeur() && resource.data.actif == true && resource.data.get('compte', null) == null
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['compte', 'compteEmail', 'compteLe'])
+        && request.resource.data.compte == request.auth.uid;
       allow create: if superviseur() && request.resource.data.owner == request.auth.uid;
       allow update: if superviseur() && resource.data.owner == request.auth.uid
         && request.resource.data.owner == request.auth.uid;
@@ -33,7 +62,9 @@ service cloud.firestore {
 
       match /courses/{id} {
         function proprio() { return fiche().owner == request.auth.uid; }
-        function actif() { return fiche().actif == true; }
+        // fiche active ; rattachée : seulement son compte ; libre : seulement l'ancien accès anonyme (lien + code)
+        function actif() { return fiche().actif == true && (fiche().get('compte', null) == request.auth.uid
+          || (fiche().get('compte', null) == null && !parMotDePasse())); }
         function nouv() { return request.resource.data; }
         function hist(m) { return m.get('historique', []); }
         allow read: if connecte() && (proprio() || actif());

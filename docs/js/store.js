@@ -80,8 +80,10 @@ export async function demarrer() {
     // Lien chauffeur : l'icône de l'écran d'accueil doit garder le lien (sinon iPhone ouvre la page sans lui)
     document.querySelector('link[rel=manifest]')?.remove();
   }
+  const inv = new URLSearchParams(location.hash.slice(1)).get('i');
+  if (inv) session.invitation = normaliserCode(inv);
   const user = await new Promise((ok) => { const off = fb.onAuthStateChanged(fb.auth, (u) => { off(); ok(u); }); });
-  if (user && !user.isAnonymous) { await ouvrirSuperviseur(user); return session; }
+  if (user && !user.isAnonymous) { await apresConnexion(user); return session; }
   // Le lien n'est mémorisé qu'après un code valide : ouvrir un lien sans code ne bloque pas l'appli
   const lienMemo = localStorage.getItem('lienChauffeur');
   const code = localStorage.getItem('codeChauffeur');
@@ -92,6 +94,67 @@ export async function demarrer() {
   if (lien) { session.role = 'code'; session.lienEnAttente = lien; return session; }
   session.role = 'deconnecte';
   return session;
+}
+
+/** Code d'invitation : 8 caractères sans ambiguïté (pas de O/0, I/1). */
+const ALPHA_INV = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+export const normaliserCode = (x) => String(x || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+export const afficherCode = (c) => (c && c.length === 8 ? `${c.slice(0, 4)}-${c.slice(4)}` : c || '');
+function nouvelleInvitation() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(8)), (x) => ALPHA_INV[x % 32]).join('');
+}
+
+/** Compte e-mail/mot de passe : chauffeur si marqué dans comptes/{uid}, sinon superviseur. */
+async function apresConnexion(user) {
+  const c = await fb.getDoc(fb.doc(fb.db, 'comptes', user.uid)).catch(() => null);
+  if (c && c.exists()) await ouvrirChauffeurCompte(user);
+  else await ouvrirSuperviseur(user);
+}
+
+/** Compte chauffeur : retrouve sa fiche (rattachée à son compte). Sans fiche : il doit saisir son code. */
+async function ouvrirChauffeurCompte(user) {
+  Object.assign(session, { role: 'rattacher', uid: user.uid, email: user.email, compte: true, acces: null, chauffeurs: [] });
+  const s = await fb.getDocs(fb.query(fb.collection(fb.db, 'chauffeurs'), fb.where('compte', '==', user.uid)));
+  const fiches = s.docs.map((d) => ({ acces: d.id, ...d.data() }));
+  const f = fiches.find((x) => x.actif && !x.supprime);
+  if (!f) { session.desactive = fiches.length > 0; return; }
+  Object.assign(session, { role: 'chauffeur', acces: f.acces, nom: f.nom, owner: f.owner });
+  localStorage.removeItem('codeChauffeur'); localStorage.removeItem('lienChauffeur');
+  localStorage.setItem('reglages', JSON.stringify({ ...reglages(), centre: f.centre || DEFAUTS.centre, rayonPeriph: f.rayonPeriph || DEFAUTS.rayonPeriph, frere: f.frere || 'Moi', domicile: null }));
+}
+
+/** Rattache le compte connecté à une fiche, via le code d'invitation ou l'accès déjà connu (ancien lien). */
+export async function rattacher({ code, acces }) {
+  const uid = fb.auth.currentUser.uid;
+  if (code) {
+    const i = await fb.getDoc(fb.doc(fb.db, 'invitations', normaliserCode(code))).catch(() => null);
+    if (!i || !i.exists()) throw new Error('Code d\'invitation inconnu ou déjà utilisé. Demande un nouveau code à ton superviseur.');
+    acces = i.data().acces;
+  }
+  const f = await fb.getDoc(fb.doc(fb.db, 'chauffeurs', acces)).catch(() => null);
+  if (!f || !f.exists()) throw new Error('Fiche chauffeur introuvable. Demande un nouveau code.');
+  if (!f.data().actif) throw new Error('Cet accès a été désactivé par ton superviseur.');
+  if (f.data().compte && f.data().compte !== uid) throw new Error('Cette fiche est déjà rattachée à un autre compte.');
+  if (!f.data().compte) await fb.setDoc(fb.doc(fb.db, 'chauffeurs', acces), { compte: uid, compteEmail: fb.auth.currentUser.email, compteLe: new Date().toISOString() }, { merge: true });
+  // usage unique : l'invitation ne sert plus
+  for (const c of new Set([code && normaliserCode(code), f.data().invitation].filter(Boolean))) await fb.deleteDoc(fb.doc(fb.db, 'invitations', c)).catch(() => {});
+  delete session.invitation;
+  history.replaceState(null, '', location.pathname + location.search);
+  await ouvrirChauffeurCompte(fb.auth.currentUser);
+}
+
+/** Création d'un compte chauffeur : e-mail + mot de passe, puis rattachement (code ou ancien lien). */
+export async function creerCompteChauffeur(email, mdp, { code, acces }) {
+  await chargerFirebase();
+  if (code) {
+    // vérifie le code avant de créer le compte (évite un compte orphelin si le code est faux)
+    if (!fb.auth.currentUser) await fb.signInAnonymously(fb.auth);
+    const i = await fb.getDoc(fb.doc(fb.db, 'invitations', normaliserCode(code))).catch(() => null);
+    if (!i || !i.exists()) throw new Error('Code d\'invitation inconnu ou déjà utilisé. Demande un nouveau code à ton superviseur.');
+  }
+  const cred = await fb.createUserWithEmailAndPassword(fb.auth, email.trim(), mdp);
+  await fb.setDoc(fb.doc(fb.db, 'comptes', cred.user.uid), { role: 'chauffeur', creeLe: new Date().toISOString() });
+  await rattacher({ code, acces });
 }
 
 async function ouvrirSuperviseur(user) {
@@ -115,7 +178,7 @@ export async function connexion(email, mdp, creer) {
   await chargerFirebase();
   const f = creer ? fb.createUserWithEmailAndPassword : fb.signInWithEmailAndPassword;
   const cred = await f(fb.auth, email.trim(), mdp);
-  await ouvrirSuperviseur(cred.user);
+  if (creer) await ouvrirSuperviseur(cred.user); else await apresConnexion(cred.user);
 }
 
 export async function motDePasseOublie(email) {
@@ -127,6 +190,7 @@ export async function motDePasseOublie(email) {
 export function oublierLien() {
   session.role = 'deconnecte';
   session.lienEnAttente = null;
+  delete session.invitation;
   history.replaceState(null, '', location.pathname + location.search);
 }
 
@@ -167,8 +231,29 @@ export const chauffeurs = {
     const lien = secret(), code = nouveauCode();
     const fiche = { owner: session.uid, nom: nom.trim(), actif: true, creeLe: new Date().toISOString(), centre: r.centre, rayonPeriph: r.rayonPeriph, frere: r.frere };
     await fb.setDoc(fb.doc(fb.db, 'chauffeurs', `${lien}-${code}`), fiche);
+    await chauffeurs.invitation(`${lien}-${code}`).catch(() => {}); // règles pas encore publiées : l'ancien lien marche
     await chargerChauffeurs();
     return { lien, code };
+  },
+  /** Code d'invitation du chauffeur (créé au besoin). null si la fiche a déjà un compte. */
+  async invitation(acces) {
+    const d = await fb.getDoc(fb.doc(fb.db, 'chauffeurs', acces));
+    const f = d.data();
+    if (f.compte) return null;
+    if (f.invitation) {
+      const i = await fb.getDoc(fb.doc(fb.db, 'invitations', f.invitation)).catch(() => null);
+      if (i && i.exists()) return f.invitation;
+    }
+    const code = nouvelleInvitation();
+    await fb.setDoc(fb.doc(fb.db, 'invitations', code), { acces, owner: session.uid, creeLe: new Date().toISOString() });
+    await fb.setDoc(fb.doc(fb.db, 'chauffeurs', acces), { invitation: code }, { merge: true });
+    const ch = session.chauffeurs.find((x) => x.acces === acces); if (ch) ch.invitation = code;
+    return code;
+  },
+  /** Détache le compte du chauffeur (ex. : changement d'e-mail) : il devra utiliser un nouveau code. */
+  async detacher(acces) {
+    await fb.setDoc(fb.doc(fb.db, 'chauffeurs', acces), { compte: null, compteEmail: null, compteLe: null }, { merge: true });
+    await chargerChauffeurs();
   },
   async activer(acces, actif) {
     await fb.setDoc(fb.doc(fb.db, 'chauffeurs', acces), { actif }, { merge: true });
@@ -203,7 +288,10 @@ export const chauffeurs = {
     const ancienne = await fb.getDoc(fb.doc(fb.db, 'chauffeurs', acces));
     if (!ancienne.exists()) throw new Error('fiche introuvable');
     const nouvel = `${secret()}-${nouveauCode()}`;
-    await fb.setDoc(fb.doc(fb.db, 'chauffeurs', nouvel), { ...ancienne.data(), regenereLe: new Date().toISOString() });
+    // nouvel accès = nouveau départ : compte détaché, ancienne invitation retirée
+    const { invitation: ancInv, ...donnees } = ancienne.data();
+    if (ancInv) await fb.deleteDoc(fb.doc(fb.db, 'invitations', ancInv)).catch(() => {});
+    await fb.setDoc(fb.doc(fb.db, 'chauffeurs', nouvel), { ...donnees, compte: null, compteEmail: null, compteLe: null, regenereLe: new Date().toISOString() });
     const s = await fb.getDocs(fb.collection(fb.db, `chauffeurs/${acces}/courses`));
     for (const d of s.docs) await fb.setDoc(fb.doc(fb.db, `chauffeurs/${nouvel}/courses`, d.id), d.data());
     const verif = await fb.getDocs(fb.collection(fb.db, `chauffeurs/${nouvel}/courses`));
@@ -211,12 +299,14 @@ export const chauffeurs = {
     for (const d of s.docs) await fb.deleteDoc(fb.doc(fb.db, `chauffeurs/${acces}/courses`, d.id));
     await fb.deleteDoc(fb.doc(fb.db, 'chauffeurs', acces));
     await chargerChauffeurs();
+    await chauffeurs.invitation(nouvel).catch(() => {});
     return nouvel;
   },
   lienDe(acces) {
     const [lien, code] = acces.split('-');
     return { url: `${location.origin}${location.pathname}#c=${lien}`, code };
   },
+  lienInvitation(code) { return `${location.origin}${location.pathname}#i=${code}`; },
 };
 
 // ---------- Courses ----------
