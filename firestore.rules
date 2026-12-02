@@ -9,7 +9,9 @@ rules_version = '2';
 // - chauffeurs/{acces}/courses/{id} : courses du chauffeur. Le chauffeur (lien + code, accès actif)
 //                                 et le superviseur.
 // - comptes/{uid}               : marque un compte e-mail/mot de passe comme « chauffeur » (sinon = superviseur).
-// - invitations/{code}          : code d'invitation (8 caractères, usage unique) → fiche chauffeur.
+// - invitationsSup/{code}       : invitation à créer un espace superviseur (8 caractères, usage unique, 7 jours).
+//                                 Sans elle, impossible d'ouvrir un espace : l'inscription n'est pas libre.
+// - invitations/{code}          : code d'invitation (8 caractères, usage unique, 7 jours) → fiche chauffeur.
 //                                 Lisible seulement par qui connaît le code exact ; jamais listable.
 // Une fiche rattachée à un compte (champ compte) n'est plus accessible que par ce compte et le superviseur :
 // l'ancien lien + code cesse de marcher.
@@ -18,17 +20,29 @@ service cloud.firestore {
     function connecte() { return request.auth != null; }
     function parMotDePasse() { return connecte() && request.auth.token.firebase.sign_in_provider == 'password'; }
     function compteChauffeur() { return exists(/databases/$(database)/documents/comptes/$(request.auth.uid)); }
-    function superviseur() { return parMotDePasse() && !compteChauffeur(); }
+    // superviseur = compte e-mail, pas chauffeur, et qui possède un espace (créé avec une invitation)
+    function aUnEspace() { return exists(/databases/$(database)/documents/espaces/$(request.auth.uid)); }
+    function superviseur() { return parMotDePasse() && !compteChauffeur() && aUnEspace(); }
+    function valide(d) { return d.get('expire', null) == null || d.expire > request.time; }
 
     match /comptes/{uid} {
       allow get: if connecte() && request.auth.uid == uid;
+      allow delete: if connecte() && request.auth.uid == uid; // suppression de son compte
       allow create: if parMotDePasse() && request.auth.uid == uid
         && request.resource.data.keys().hasOnly(['role', 'creeLe']) && request.resource.data.role == 'chauffeur';
     }
 
+    match /invitationsSup/{code} {
+      allow get: if connecte() && (resource == null || valide(resource.data));
+      allow create: if superviseur() && request.resource.data.owner == request.auth.uid
+        && request.resource.data.keys().hasOnly(['owner', 'creeLe', 'expire']);
+      allow delete: if connecte() && (resource.data.owner == request.auth.uid
+        || (aUnEspace() && get(/databases/$(database)/documents/espaces/$(request.auth.uid)).data.get('invitationSup', '') == code));
+    }
+
     match /invitations/{code} {
       function ficheInv(a) { return get(/databases/$(database)/documents/chauffeurs/$(a)).data; }
-      allow get: if connecte();
+      allow get: if connecte() && (resource == null || valide(resource.data));
       allow create: if superviseur() && request.resource.data.owner == request.auth.uid
         && ficheInv(request.resource.data.acces).owner == request.auth.uid;
       // le superviseur la retire ; le chauffeur l'efface une fois son compte rattaché (usage unique)
@@ -37,7 +51,12 @@ service cloud.firestore {
     }
 
     match /espaces/{uid} {
-      allow read, write: if superviseur() && request.auth.uid == uid;
+      allow read, update, delete: if superviseur() && request.auth.uid == uid;
+      // ouverture d'un espace : seulement avec une invitation superviseur valide
+      allow create: if parMotDePasse() && !compteChauffeur() && request.auth.uid == uid
+        && request.resource.data.get('invitationSup', '') != ''
+        && exists(/databases/$(database)/documents/invitationsSup/$(request.resource.data.invitationSup))
+        && valide(get(/databases/$(database)/documents/invitationsSup/$(request.resource.data.invitationSup)).data);
       match /courses/{id} {
         allow read, write: if superviseur() && request.auth.uid == uid;
       }
@@ -55,6 +74,10 @@ service cloud.firestore {
       allow update: if compteChauffeur() && resource.data.actif == true && resource.data.get('compte', null) == null
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['compte', 'compteEmail', 'compteLe'])
         && request.resource.data.compte == request.auth.uid;
+      // le chauffeur se détache lui-même (suppression de son compte) ; ses courses restent au superviseur
+      allow update: if connecte() && resource.data.get('compte', null) == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['compte', 'compteEmail', 'compteLe', 'compteSupprimeLe'])
+        && request.resource.data.compte == null;
       allow create: if superviseur() && request.resource.data.owner == request.auth.uid;
       allow update: if superviseur() && resource.data.owner == request.auth.uid
         && request.resource.data.owner == request.auth.uid;

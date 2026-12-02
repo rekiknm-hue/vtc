@@ -13,3 +13,7 @@ export const FIREBASE = {
 
 // Tests locaux uniquement : émulateur Firebase (jamais activé en ligne).
 export const EMULATEUR = new URLSearchParams(location.search).has('emulateur');
+
+// App Check (reCAPTCHA v3) : clé de site publique, à renseigner une fois créée dans la console.
+// '' = désactivé. Ne pas « appliquer » App Check dans la console avant que cette clé soit en ligne.
+export const APPCHECK = '';

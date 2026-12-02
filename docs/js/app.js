@@ -4,7 +4,7 @@ import { creneau, fraisApproche, montantChauffeur, kmIk, kmCourseRetenus, kmArro
 import { geocoder, distanceRoute, suggestions } from './geo.js';
 import { siretValide, chiffresSiret, formaterImmat, rechercherEntreprises } from './entreprise.js';
 import { importerUber, releve, periodeMois, periodeAnnee, decaler, lignesBareme } from './ik.js';
-import { courses, reglages, enregistrerReglages, nouvelId, session, partage, demarrer, connexion, motDePasseOublie, deconnexion, ouvrirChauffeur, chauffeurs as gestionChauffeurs, ik as donneesIk, oublierLien, creerCompteChauffeur, rattacher, afficherCode, normaliserCode } from './store.js';
+import { courses, reglages, enregistrerReglages, nouvelId, session, partage, demarrer, connexion, motDePasseOublie, deconnexion, ouvrirChauffeur, chauffeurs as gestionChauffeurs, ik as donneesIk, oublierLien, creerCompteChauffeur, rattacher, afficherCode, normaliserCode, inviterSuperviseur, supprimerMonCompte } from './store.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const vue = $('#vue');
@@ -28,7 +28,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
-const VERSION = '4.0';
+const VERSION = '4.2';
 const SEUIL = 90; // px de glissement pour supprimer
 // Glisser une course : la supprime ; dans la liste des supprimées, la restaure.
 function activerGlissement(liste, restaurer = false) {
@@ -65,7 +65,39 @@ function activerGlissement(liste, restaurer = false) {
 function toast(msg) {
   const t = $('#toast');
   t.textContent = msg; t.classList.remove('actif'); t.classList.add('on');
-  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 2600);
+  // le temps de lire : 2,6 s minimum, plus pour les messages longs
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), Math.max(2600, String(msg).length * 55));
+}
+
+/** Feuille de choix en bas d'écran (remplace les fenêtres du navigateur). Résout la valeur du champ, true, ou false. */
+function feuille({ titre, texte = '', champ = null, ok = 'Confirmer', annuler = 'Annuler', danger = false, action = null }) {
+  return new Promise((fin) => {
+    const v = document.createElement('div');
+    v.className = 'voile'; v.id = 'feuilleConf';
+    v.innerHTML = `<div class="feuille" role="dialog" aria-label="${esc(titre)}"><div class="poignee"></div><h2>${esc(titre)}</h2>
+      ${texte ? `<div class="sm" style="margin:0 4px 14px;white-space:pre-line">${esc(texte)}</div>` : ''}
+      ${champ ? `<input id="fcChamp" type="${champ.type || 'text'}" placeholder="${esc(champ.placeholder || '')}" autocomplete="off" style="margin-bottom:12px">` : ''}
+      <div id="fcMsg"></div>
+      <button class="btn${danger ? ' rouge' : ''}" id="fcOk">${esc(ok)}</button>
+      <button class="btn sec" id="fcNon" style="margin-top:8px">${esc(annuler)}</button></div>`;
+    document.body.appendChild(v);
+    requestAnimationFrame(() => v.classList.add('on'));
+    const fermer = (r) => { v.remove(); fin(r); };
+    v.addEventListener('click', (e) => { if (e.target === v) fermer(false); });
+    v.querySelector('#fcNon').onclick = () => fermer(false);
+    v.querySelector('#fcOk').onclick = async () => {
+      const val = champ ? v.querySelector('#fcChamp').value : true;
+      if (!action) return fermer(val);
+      const b = v.querySelector('#fcOk'); b.disabled = true;
+      try { await action(val); fermer(val); } catch (e) { v.querySelector('#fcMsg').innerHTML = msgErreur(e); b.disabled = false; }
+    };
+    if (champ) setTimeout(() => v.querySelector('#fcChamp').focus(), 50);
+  });
+}
+/** Confirmation : première ligne = titre, le reste = explication. */
+function confirmer(message, opts = {}) {
+  const [titre, ...reste] = String(message).split('\n\n');
+  return feuille({ titre, texte: reste.join('\n\n'), ...opts });
 }
 
 function entete(titre, retour) {
@@ -83,7 +115,7 @@ function aller(ecran, extra = {}) {
 
 document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => {
   etat.onglet = b.dataset.onglet;
-  etat.voirSupprimees = false; etat.voirChSuppr = false;
+  etat.voirSupprimees = false; etat.voirChSuppr = false; etat.sousCompte = ''; etat.filtreAConfirmer = false;
   if (b.dataset.onglet === 'ik') periodeIk = periodeMois(etat.mois); // même mois que l'onglet Courses
   aller(b.dataset.onglet, { brouillon: null });
 }));
@@ -146,7 +178,8 @@ async function ecranCourses() {
   const toutes = (await courses.tout({ de: `${etat.mois}-01`, a: `${etat.mois}-31` })).sort((a, b) => (b.date + b.heure).localeCompare(a.date + a.heure));
   const duMois = toutes.filter((c) => (c.date || '').startsWith(etat.mois));
   const nbSuppr = duMois.filter((c) => c.supprimee).length;
-  const mois = duMois.filter((c) => etat.voirSupprimees ? c.supprimee : !c.supprimee);
+  const aFaire = (c) => !c.supprimee && c.statut === 'a_confirmer' && !c.dpr && (c.date || '') <= aujourdhui();
+  const mois = duMois.filter((c) => etat.voirSupprimees ? c.supprimee : etat.filtreAConfirmer ? aFaire(c) : !c.supprimee);
   const [a, m] = etat.mois.split('-').map(Number);
   const libMois = new Date(a, m - 1, 1).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
 
@@ -166,9 +199,15 @@ async function ecranCourses() {
 
   let html = `<div class="mois"><button data-mois="-1" aria-label="Mois précédent">‹</button><b>${esc(libMois)}</b><button data-mois="1" aria-label="Mois suivant">›</button></div>`;
   if (etat.voirSupprimees) html += `<div class="alerte" style="background:#f0fdf4;border-color:#bbf7d0;color:#166534">Courses supprimées. Fais glisser une course pour la <b>restaurer</b>.<button class="btn sec" id="sortirSuppr" style="margin-top:10px;min-height:44px;padding:10px">‹ Revenir aux courses</button></div>`;
-  if (!reg.domicile && !estChauffeur()) html += `<div class="alerte">Commence par saisir l'adresse du domicile dans l'onglet <b>Compte</b> : elle sert au calcul des km.</div>`;
+  if (!estChauffeur()) {
+    const rv0 = reg.releve || {};
+    const etapes = [['fiche', 'Ton nom et l\'adresse du domicile', !!(reg.domicile && rv0.nom)], ['vehicule', 'Ton véhicule (puissance, immatriculation)', !!rv0.immat],
+      ['signature', 'Ta signature (pour le PDF des IK)', !!rv0.signature]];
+    if (etapes.some((e) => !e[2])) html += `<div class="card demarrage"><h2>Pour bien démarrer</h2>${etapes.map(([k, t, ok]) => `<button class="etape${ok ? ' ok' : ''}" data-etape="${k}"><span class="coche">${ok ? '✓' : ''}</span><span class="grow">${t}</span>${ok ? '' : '<span class="chev">›</span>'}</button>`).join('')}</div>`;
+  }
   if (estChauffeur() && !session.compte && partage) html += `<div class="alerte" style="background:#f0fdf4;border-color:#bbf7d0;color:#166534">Crée ton compte (1 minute) pour te connecter avec ton e-mail, sans garder le lien. <button class="btn vert" id="versCompte" style="margin-top:8px;min-height:44px;padding:10px">Créer mon compte</button></div>`;
-  if (aConfirmer) html += `<div class="alerte">${aConfirmer} course${aConfirmer > 1 ? 's' : ''} à confirmer (km de course réels ou DPR).</div>`;
+  if (etat.filtreAConfirmer) html += `<button class="alerte bandeau" id="filtreAC">Seulement les courses à confirmer · <b>‹ Voir toutes les courses</b></button>`;
+  else if (aConfirmer && !etat.voirSupprimees) html += `<button class="alerte bandeau" id="filtreAC">${aConfirmer} course${aConfirmer > 1 ? 's' : ''} à confirmer (km réels ou DPR) · <b>Les voir ›</b></button>`;
   const totalDu = Object.values(parChauffeur).reduce((t, x) => t + x.montant, 0);
   html += `<div class="card"><div class="row"><div>${estChauffeur()
     ? `<div class="xs">Montant estimé ce mois (HT)</div><div class="big">≈ ${eur(Math.round(totalDu * 100) / 100)}</div>`
@@ -196,7 +235,7 @@ async function ecranCourses() {
           : c.statut === 'confirmee' ? '<span class="pill p-ok">confirmée</span>' : '<span class="pill p-todo">à confirmer</span>';
       html += `<button class="it" data-detail="${esc(c.id)}">
         <div class="h">${esc(c.heure || '--:--')}</div>
-        <div class="grow"><div class="tr">${esc(ville(c.depart))} → ${esc(ville(c.arrivee))}</div>
+        <div class="grow"><div class="tr">${esc(lieuCourt(c.depart, c.arrivee))} → ${esc(lieuCourt(c.arrivee, c.depart))}</div>
           <div class="xs">${esc(c.chauffeur || reg.frere)} · ${esc(c.ref || 'sans n°')} ${pill}</div></div>
         <div class="right"><div class="amt">≈ ${eur(d.montant)}</div><div class="xs">${km(d.kmCourseRetenus)}</div></div>
       </button>`;
@@ -209,6 +248,8 @@ async function ecranCourses() {
   if (!etat.voirSupprimees) html += `<button class="fab" data-ajout aria-label="Ajouter une course"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>`;
   if (n !== rendu) return; // l'utilisateur a changé d'écran entre-temps
   vue.innerHTML = html;
+  if ($('#filtreAC')) $('#filtreAC').onclick = () => { etat.filtreAConfirmer = !etat.filtreAConfirmer; rendre(); };
+  vue.querySelectorAll('[data-etape]').forEach((b) => b.onclick = () => { etat.onglet = 'compte'; etat.sousCompte = b.dataset.etape; aller('compte'); });
   if ($('#versCompte')) $('#versCompte').onclick = () => { etat.onglet = 'compte'; aller('compte'); };
   if ($('#sortirSuppr')) $('#sortirSuppr').onclick = () => { etat.voirSupprimees = false; rendre(); };
   if ($('#voirSuppr')) $('#voirSuppr').onclick = () => { etat.voirSupprimees = !etat.voirSupprimees; rendre(); };
@@ -224,6 +265,15 @@ function villeDomicile(reg) {
     if (m) return m[1].trim();
   }
   return '';
+}
+
+/** Lieu court pour la liste : la rue (sans code postal) ; la ville en plus si elle diffère de l'autre bout. */
+function lieuCourt(adr, autre) {
+  const a = String(adr || '').trim();
+  const rue = a.replace(/,?\s*\d{5}\s+.+$/, '').replace(/,\s*$/, '').trim();
+  const v = ville(a), v2 = ville(autre);
+  if (!rue || rue === a) return v;
+  return v && v !== v2 ? `${rue}, ${v}` : rue;
 }
 
 function ville(adr) {
@@ -385,7 +435,7 @@ async function ecranFiche() {
   $('#enregistrer').onclick = async () => {
     lireChamps(c);
     if (!c.date || !c.heure || !c.depart || !c.arrivee) return toast('Date, heure, départ et arrivée sont obligatoires.');
-    if (Math.abs(new Date(c.date + 'T12:00') - new Date()) > 60 * 86400000 && !confirm(`La date ${new Date(c.date + 'T12:00').toLocaleDateString('fr-FR')} est à plus de 2 mois d'aujourd'hui. C'est bien la bonne date ?`)) return;
+    if (Math.abs(new Date(c.date + 'T12:00') - new Date()) > 60 * 86400000 && !(await confirmer(`La date ${new Date(c.date + 'T12:00').toLocaleDateString('fr-FR')} est à plus de 2 mois d'aujourd'hui.\n\nC'est bien la bonne date ?`, { ok: 'Oui, enregistrer', annuler: 'Corriger la date' }))) return;
     let calculOk = c.kmCalcules != null && c._calculPour === c.depart + '|' + c.arrivee;
     if (!calculOk) calculOk = await calculer(c);
     // Adresse absente de la liste (introuvable ou reconnue avec peu de certitude) : km saisis et confirmés à la main
@@ -477,13 +527,13 @@ async function ecranDetail() {
       <button class="btn" id="confirmer" style="margin-top:12px">${c.statut === 'confirmee' ? 'Mettre à jour' : 'Confirmer'}</button>
     </div>
     <div id="resultat">${resultatHtml(c, reg)}</div>
-    <div class="card"><h2>Modifier</h2>${champsHtml(c, reg)}
+    <details class="card repli" ${etat.ouvrirModif ? 'open' : ''}><summary><h2>Modifier la course</h2><span class="xs">adresses, date, n°, chauffeur…</span></summary>${champsHtml(c, reg)}
       ${estChauffeur() ? '' : `<label class="f"><span>Frais d'approche (laisser vide = automatique)</span><input name="approcheManuelle" inputmode="decimal" value="${esc(c.approcheManuelle ?? '')}"></label>`}
       <div id="msg"></div>
-      <button class="btn sec" id="modifier">Enregistrer les modifications</button></div>
-    <div class="card"><h2>Historique</h2>${(c.historique || []).slice().reverse().map((h) => `
+      <button class="btn sec" id="modifier">Enregistrer les modifications</button></details>
+    <details class="card repli"><summary><h2>Historique</h2><span class="xs">${(c.historique || []).length} entrée${(c.historique || []).length > 1 ? 's' : ''}</span></summary>${(c.historique || []).slice().reverse().map((h) => `
       <div class="hist"><b>${esc(LIB[h.champ] || h.champ)}</b> ${h.avant !== '' && h.avant != null ? `: ${esc(h.avant)} → ` : ': '}${esc(h.apres)}
-      <div class="xs">${new Date(h.le).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })} · ${esc(h.par)}</div></div>`).join('')}</div>
+      <div class="xs">${new Date(h.le).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })} · ${esc(h.par)}</div></div>`).join('')}</details>
     ${c.supprimee ? '<div class="alerte">Course supprimée : elle n\'apparaît plus et ne compte plus, mais reste conservée (historique).</div>' : ''}
     ${c.statut === 'annulee'
     ? '<button class="btn sec" id="annuler" data-v="a_confirmer">Rétablir la course</button>'
@@ -542,14 +592,14 @@ async function ecranDetail() {
   };
   if ($('#supprimer')) $('#supprimer').onclick = async (e) => {
     const sup = e.target.dataset.v === '1';
-    if (sup && !confirm('Supprimer cette course ? Elle disparaît des listes et des calculs. Elle reste conservée et peut être restaurée.')) return;
+    if (sup && !(await confirmer('Supprimer cette course ?\n\nElle disparaît des listes et des calculs. Elle reste conservée et peut être restaurée.', { ok: 'Supprimer', danger: true }))) return;
     await sauver(c, { supprimee: sup });
     toast(sup ? 'Course supprimée.' : 'Course restaurée.');
     if (sup) { etat.onglet = 'courses'; aller('courses'); } else rendre();
   };
   $('#annuler').onclick = async (e) => {
     const v = e.target.dataset.v;
-    if (v === 'annulee' && !confirm('Annuler cette course ? Elle reste visible dans l\'historique.')) return;
+    if (v === 'annulee' && !(await confirmer('Annuler cette course ?\n\nElle reste visible dans l\'historique mais ne compte plus.', { ok: 'Annuler la course', annuler: 'Garder', danger: true }))) return;
     await sauver(c, { statut: v });
     rendre();
   };
@@ -636,7 +686,7 @@ function ecranChauffeurs() {
   if ($('#voirChSuppr')) $('#voirChSuppr').onclick = () => { etat.voirChSuppr = true; rendre(); };
   vue.querySelectorAll('[data-suppr]').forEach((b) => b.onclick = async () => {
     const ch = tous.find((x) => x.acces === b.dataset.suppr);
-    if (!confirm(`Supprimer ${ch.nom} ?\n\nSon lien ne marchera plus. S'il a déjà des courses, elles sont gardées (onglet Courses, exports) et le chauffeur reste restaurable.`)) return;
+    if (!(await confirmer(`Supprimer ${ch.nom} ?\n\nIl ne pourra plus se connecter. S'il a déjà des courses, elles sont gardées (onglet Courses, exports) et le chauffeur reste restaurable.`, { ok: 'Supprimer', danger: true }))) return;
     try {
       const r = await gestionChauffeurs.supprimer(ch.acces);
       if (r === 'masque') toastAnnuler(`${ch.nom} supprimé.`, async () => { await gestionChauffeurs.restaurer(ch.acces); rendre(); });
@@ -660,7 +710,7 @@ function ecranChauffeurs() {
   vue.querySelectorAll('[data-fiche]').forEach((b) => b.onclick = () => aller('ficheChauffeur', { acces: b.dataset.fiche }));
   vue.querySelectorAll('[data-actif]').forEach((b) => b.onclick = async () => {
     const activer = b.dataset.v === '1';
-    if (!activer && !confirm('Désactiver ce chauffeur ? Il ne pourra plus se connecter ni saisir de courses. Ses courses restent visibles.')) return;
+    if (!activer && !(await confirmer('Désactiver ce chauffeur ?\n\nIl ne pourra plus se connecter ni saisir de courses. Ses courses restent visibles.', { ok: 'Désactiver', danger: true }))) return;
     await gestionChauffeurs.activer(b.dataset.actif, activer); toast(activer ? 'Chauffeur réactivé.' : 'Chauffeur désactivé.'); rendre();
   });
 }
@@ -675,7 +725,7 @@ async function envoyerLien(acces) {
     let code = null;
     try { code = await gestionChauffeurs.invitation(acces); } catch { /* règles pas encore publiées : ancien lien */ }
     if (code) {
-      texte = `Bonjour ${ch.prenom || ch.nom}, crée ton compte pour saisir tes courses : ${gestionChauffeurs.lienInvitation(code)}\nCode d'invitation : ${afficherCode(code)}\nTu choisis ton e-mail et ton mot de passe, puis tu te connectes quand tu veux depuis ${appli} (bouton « Chauffeur »).`;
+      texte = `Bonjour ${ch.prenom || ch.nom}, crée ton compte pour saisir tes courses : ${gestionChauffeurs.lienInvitation(code)}\nCode d'invitation : ${afficherCode(code)}\nCode valable 7 jours. Tu choisis ton e-mail et ton mot de passe, puis tu te connectes quand tu veux depuis ${appli} (bouton « Chauffeur »).`;
     } else {
       const { url, code: c } = gestionChauffeurs.lienDe(acces);
       texte = `Bonjour ${ch.nom}, voici ton accès pour saisir tes courses : ${url}\nCode : ${c}\nSur iPhone : ouvre le lien dans Safari, puis Partager → Sur l'écran d'accueil.`;
@@ -699,8 +749,16 @@ function ecranCompteChauffeur() {
       ${champsCompte(true)}<div id="msg"></div>
       <button class="btn vert" id="creerCompte">Créer mon compte</button></div>`}
     <button class="btn sec" id="deco">Se déconnecter</button>
+    ${session.compte ? '<button class="btn lien" id="supCompte" style="color:var(--red);margin-top:8px">Supprimer mon compte</button>' : ''}
     <div class="xs" style="text-align:center;margin-top:12px">Version ${VERSION}</div>`;
-  $('#deco').onclick = () => confirm(session.compte ? 'Se déconnecter ?' : 'Se déconnecter ? Il faudra le lien et le code pour revenir.') && deconnexion();
+  if ($('#supCompte')) $('#supCompte').onclick = () => feuille({
+    titre: 'Supprimer mon compte',
+    texte: 'Ton compte (e-mail et mot de passe) est effacé. Les courses déjà saisies restent chez ton superviseur : elles prouvent les missions et les montants. Pour confirmer, saisis ton mot de passe.',
+    champ: { type: 'password', placeholder: 'Mot de passe' },
+    ok: 'Supprimer définitivement', danger: true,
+    action: async (mdp) => { await supprimerMonCompte(mdp); },
+  });
+  $('#deco').onclick = async () => (await confirmer(session.compte ? 'Se déconnecter ?' : 'Se déconnecter ?\n\nIl faudra le lien et le code pour revenir.', { ok: 'Se déconnecter' })) && deconnexion();
   if ($('#creerCompte')) $('#creerCompte').onclick = async () => {
     if (!mdpOk()) return;
     const b = $('#creerCompte'); b.disabled = true;
@@ -739,142 +797,216 @@ function padSignature(canvas, initiale) {
   };
 }
 
+/** Onglet Compte : un menu, puis une page par sujet (chacune avec son bouton Enregistrer). */
 function ecranCompte() {
   const reg = reglages();
   const rv = { ...{ nom: '', societe: '', siret: '', modele: '', immat: '', cv: '5' }, ...(reg.releve || {}) };
-  entete('Compte');
   $('#action').innerHTML = '';
-  if (estChauffeur()) return ecranCompteChauffeur();
-  vue.innerHTML = `
-    ${partage ? `<div class="card"><h2>Connexion</h2><div class="kv"><span>Compte</span><span>${esc(session.email)}</span></div></div>` : ''}
-    <div class="sm" style="margin:4px 4px 8px">Fiche superviseur : ces informations figurent sur le PDF des IK.</div>
-    <div class="card"><h2>Identité</h2>
-      <label class="f"><span>Nom et prénom</span><input id="rvNom" value="${esc(rv.nom)}" autocapitalize="words" placeholder="ex. Rekik Merwan"></label>
-      <label class="f"><span>Adresse du domicile (départ et retour des missions)</span><input id="dom" value="${esc(reg.domicile ? reg.domicile.adresse : '')}" autocomplete="off" data-adresse placeholder="n°, rue, code postal, ville"></label>
-      ${reg.domicile && reg.domicile.label ? `<div class="lbl">Trouvé : ${esc(reg.domicile.label)}</div>` : ''}
-      <label class="f"><span>Nom affiché pour tes courses dans la liste</span><input id="frere" value="${esc(reg.frere)}"></label></div>
-    <div class="card"><h2>Société</h2>
-      ${champSociete('rv', rv.siret)}
-      <div id="rvResSiret">${rv.siretVerif ? resultatSiret(rv.siretVerif, rv.siret) : ''}</div>
-      <label class="f"><span>Nom de la société</span><input id="rvSoc" value="${esc(rv.societe)}"></label>
-      <label class="f"><span>Adresse de la société</span><input id="rvAdrSoc" value="${esc(rv.adresseSociete || '')}"></label></div>
-    <div class="card"><h2>Véhicule</h2>
-      <div class="g2"><label class="f"><span>Immatriculation</span><input id="rvImmat" value="${esc(rv.immat)}" autocapitalize="characters" placeholder="AB-123-CD"></label>
-      <label class="f"><span>Puissance (CV)</span><input id="rvCv" inputmode="numeric" value="${esc(rv.cv)}"></label></div>
-      <label class="f"><span>Marque et modèle</span><input id="rvModele" value="${esc(rv.modele)}" placeholder="ex. Toyota Auris hybride"></label>
-      <div class="xs">Sur la carte grise : marque D.1, modèle D.3, puissance fiscale P.6.</div></div>
-    <div class="card"><h2>Signature</h2>
-      <div class="xs" style="margin:-2px 0 8px">Dessine-la avec le doigt : elle est reportée en bas du PDF des IK.</div>
-      <canvas id="sig" class="sig" aria-label="Zone de signature"></canvas>
-      <div class="row" style="margin-top:6px"><span class="xs" id="sigEtat">${rv.signature ? 'Signature enregistrée (figée).' : 'Pas encore de signature.'}</span>
-      <span><button class="btn lien" id="sigModifier" style="width:auto;min-height:36px;padding:4px 8px" ${rv.signature ? '' : 'hidden'}>Modifier</button>
-      <button class="btn lien" id="sigEffacer" style="width:auto;min-height:36px;padding:4px 8px" ${rv.signature ? 'hidden' : ''}>Effacer</button></span></div></div>
-    <div class="card"><h2>Frais d'approche des chauffeurs</h2>
-      <label class="f"><span>Point « Nantes centre »</span><input id="centre" value="${esc(reg.centre.adresse)}" autocomplete="off" data-adresse></label>
-      ${reg.centre.label ? `<div class="lbl">Trouvé : ${esc(reg.centre.label)}</div>` : ''}
-      <label class="f"><span>« Dans le périphérique » = à moins de … km du centre (vol d'oiseau)</span><input id="rayon" inputmode="decimal" value="${esc(String(reg.rayonPeriph).replace('.', ','))}"></label>
-      <div class="xs">Le montant d'approche reste modifiable sur chaque course.</div></div>
-    <details class="card"><summary><h2 style="display:inline">Avancé</h2></summary>
-      <label class="f" style="margin-top:10px"><span>Clé OpenRouteService (facultatif, secours des itinéraires)</span><input id="ors" value="${esc(reg.cleOrs)}" autocomplete="off" spellcheck="false"></label>
-      <h2 style="margin-top:16px">Envoi direct des récaps par e-mail</h2>
-      <div class="xs" style="margin-bottom:8px">Gratuit : les e-mails partent de ton Gmail (jusqu'à 100 par jour), PDF en pièce jointe. Installation unique, 10 minutes.</div>
-      <a class="btn sec" href="./aide-email.html" target="_blank" rel="noopener">Voir les étapes d'installation</a>
-      <button class="btn sec" id="copScript" style="margin-top:8px">1. Copier le script (avec ta clé)</button>
-      <label class="f" style="margin-top:10px"><span>2. Coller ici le lien du script (se termine par /exec)</span><input id="mailUrl" value="${esc((reg.envoiMail || {}).url || '')}" autocomplete="off" spellcheck="false" inputmode="url" placeholder="https://script.google.com/macros/s/…/exec"></label>
-      <button class="btn sec" id="testMail">3. Tester (m'envoyer un e-mail)</button>
-      <div id="mailEtat" class="xs" style="margin-top:6px">${(reg.envoiMail || {}).url ? 'Envoi direct activé.' : 'Pas encore activé.'}</div></details>
-    <div id="msg"></div>
-    <button class="btn" id="enreg">Enregistrer</button>
-    <div class="card" style="margin-top:16px"><h2>Sauvegarde</h2>
-      <div class="sm" style="margin-bottom:10px">${partage ? 'Les courses sont gardées en ligne. Une copie de temps en temps (Fichiers ou Google Drive) reste prudente.' : 'Les courses sont gardées dans ce téléphone. Fais une sauvegarde chaque semaine (Fichiers ou Google Drive).'}
-      ${reg.derniereSauvegarde ? `<br>Dernière : ${new Date(reg.derniereSauvegarde).toLocaleDateString('fr-FR')}` : ''}</div>
-      <button class="btn sec" data-export="json">Sauvegarder toutes les courses</button>
-      <label class="btn sec" style="margin-top:10px">Restaurer une sauvegarde<input type="file" accept="application/json,.json" id="restaurer" hidden></label></div>
-    ${partage ? '<button class="btn warn" id="deco" style="margin-top:4px">Se déconnecter</button>' : ''}
-    <div class="xs" style="text-align:center;margin-top:12px">Version ${VERSION} · ${partage ? 'base partagée' : 'données sur ce téléphone uniquement'}</div>`;
-  if (partage) $('#deco').onclick = () => confirm('Se déconnecter ?') && deconnexion();
-  const confMail = () => {
+  if (estChauffeur()) { entete('Compte'); return ecranCompteChauffeur(); }
+  const sec = etat.sousCompte || '';
+  const PAGES = {
+    fiche: 'Ma fiche', vehicule: 'Mon véhicule', signature: 'Ma signature', approche: 'Frais d\'approche',
+    email: 'Envoi des récaps par e-mail', inviter: 'Inviter un superviseur', donnees: 'Sauvegarde', avance: 'Réglages avancés',
+  };
+  if (!sec) {
+    entete('Compte');
+    const mail = (reg.envoiMail || {}).url;
+    const lignes = [
+      ['fiche', '👤', rv.nom || 'Nom, domicile, société', rv.nom ? [reg.domicile ? ville(reg.domicile.adresse) : 'domicile à saisir', rv.societe].filter(Boolean).join(' · ') : 'À compléter : sert au PDF des IK', !rv.nom || !reg.domicile],
+      ['vehicule', '🚗', 'Mon véhicule', [rv.modele, rv.immat, rv.cv ? `${rv.cv} CV` : ''].filter(Boolean).join(' · ') || 'Puissance fiscale : sert au barème des IK', !rv.cv],
+      ['signature', '✍️', 'Ma signature', rv.signature ? 'Enregistrée, reportée sur le PDF des IK' : 'À dessiner : reportée sur le PDF des IK', !rv.signature],
+      ['approche', '📍', 'Frais d\'approche', `Centre : ${reg.centre.adresse} · périph ${String(reg.rayonPeriph).replace('.', ',')} km`],
+      ...(partage ? [['email', '✉️', 'Envoi des récaps par e-mail', mail ? 'Activé (depuis ton Gmail)' : 'Pas encore activé']] : []),
+      ...(partage ? [['inviter', '🤝', 'Inviter un superviseur', 'Code d\'invitation pour ouvrir un autre espace']] : []),
+      ['donnees', '💾', 'Sauvegarde', reg.derniereSauvegarde ? `Dernière : ${new Date(reg.derniereSauvegarde).toLocaleDateString('fr-FR')}` : 'Aucune sauvegarde pour l\'instant'],
+      ['avance', '⚙️', 'Réglages avancés', 'Clé de secours des itinéraires'],
+    ];
+    vue.innerHTML = `
+      ${partage ? `<div class="card"><div class="kv"><span>Connecté</span><span>${esc(session.email)}</span></div></div>` : ''}
+      <div class="menu">${lignes.map(([k, ico, t, st, todo]) => `<button class="menu-l" data-sec="${k}"><span class="ico">${ico}</span>
+        <span class="grow"><b>${esc(t)}</b><small>${esc(st)}</small></span>${todo ? '<span class="pastille" aria-label="à compléter"></span>' : ''}<span class="chev">›</span></button>`).join('')}</div>
+      ${partage ? '<button class="btn warn" id="deco" style="margin-top:14px">Se déconnecter</button>' : ''}
+      <div class="xs" style="text-align:center;margin-top:12px">Version ${VERSION} · ${partage ? 'base partagée' : 'données sur ce téléphone uniquement'}</div>`;
+    vue.querySelectorAll('[data-sec]').forEach((x) => x.onclick = () => { etat.sousCompte = x.dataset.sec; rendre(); window.scrollTo(0, 0); });
+    if (partage) $('#deco').onclick = async () => (await confirmer('Se déconnecter ?', { ok: 'Se déconnecter' })) && deconnexion();
+    return;
+  }
+  let modifie = false;
+  entete(PAGES[sec], async () => {
+    if (modifie && !(await confirmer('Quitter sans enregistrer ?\n\nTes modifications seront perdues.', { ok: 'Quitter', annuler: 'Rester' }))) return;
+    etat.sousCompte = ''; rendre();
+  });
+  const enreg = '<div id="msg"></div><button class="btn" id="enreg">Enregistrer</button>';
+  const erreur = (m) => { $('#msg').innerHTML = `<div class="alerte erreur">${esc(m)}</div>`; };
+  const fini = (r) => { enregistrerReglages(r); toast('Enregistré.'); etat.sousCompte = ''; rendre(); };
+  const page = {
+    fiche: () => `<div class="sm" style="margin:4px 4px 8px">Ces informations figurent sur le PDF des IK.</div>
+      <div class="card"><h2>Identité</h2>
+        <label class="f"><span>Nom et prénom</span><input id="rvNom" value="${esc(rv.nom)}" autocapitalize="words" placeholder="ex. Rekik Merwan"></label>
+        <label class="f"><span>Adresse du domicile (départ et retour des missions)</span><input id="dom" value="${esc(reg.domicile ? reg.domicile.adresse : '')}" autocomplete="off" data-adresse placeholder="n°, rue, code postal, ville"></label>
+        ${reg.domicile && reg.domicile.label ? `<div class="lbl">Trouvé : ${esc(reg.domicile.label)}</div>` : ''}
+        <label class="f"><span>Nom affiché pour tes courses dans la liste</span><input id="frere" value="${esc(reg.frere)}"></label></div>
+      <div class="card"><h2>Société</h2>
+        ${champSociete('rv', rv.siret)}
+        <div id="rvResSiret">${rv.siretVerif ? resultatSiret(rv.siretVerif, rv.siret) : ''}</div>
+        <label class="f"><span>Nom de la société</span><input id="rvSoc" value="${esc(rv.societe)}"></label>
+        <label class="f"><span>Adresse de la société</span><input id="rvAdrSoc" value="${esc(rv.adresseSociete || '')}"></label></div>${enreg}`,
+    vehicule: () => `<div class="card"><h2>Véhicule</h2>
+        <div class="g2"><label class="f"><span>Immatriculation</span><input id="rvImmat" value="${esc(rv.immat)}" autocapitalize="characters" placeholder="AB-123-CD"></label>
+        <label class="f"><span>Puissance (CV)</span><input id="rvCv" inputmode="numeric" value="${esc(rv.cv)}"></label></div>
+        <label class="f"><span>Marque et modèle</span><input id="rvModele" value="${esc(rv.modele)}" placeholder="ex. Toyota Auris hybride"></label>
+        <div class="xs">Sur la carte grise : marque D.1, modèle D.3, puissance fiscale P.6. La puissance choisit la ligne du barème des IK.</div></div>${enreg}`,
+    signature: () => `<div class="card"><h2>Signature</h2>
+        <div class="xs" style="margin:-2px 0 8px">Dessine-la avec le doigt : elle est reportée en bas du PDF des IK.</div>
+        <canvas id="sig" class="sig" aria-label="Zone de signature"></canvas>
+        <div class="row" style="margin-top:6px"><span class="xs" id="sigEtat">${rv.signature ? 'Signature enregistrée (figée).' : 'Pas encore de signature.'}</span>
+        <span><button class="btn lien" id="sigModifier" style="width:auto;min-height:36px;padding:4px 8px" ${rv.signature ? '' : 'hidden'}>Modifier</button>
+        <button class="btn lien" id="sigEffacer" style="width:auto;min-height:36px;padding:4px 8px" ${rv.signature ? 'hidden' : ''}>Effacer</button></span></div></div>${enreg}`,
+    approche: () => `<div class="card"><h2>Frais d'approche des chauffeurs</h2>
+        <label class="f"><span>Point « Nantes centre »</span><input id="centre" value="${esc(reg.centre.adresse)}" autocomplete="off" data-adresse></label>
+        ${reg.centre.label ? `<div class="lbl">Trouvé : ${esc(reg.centre.label)}</div>` : ''}
+        <label class="f"><span>« Dans le périphérique » = à moins de … km du centre (vol d'oiseau)</span><input id="rayon" inputmode="decimal" value="${esc(String(reg.rayonPeriph).replace('.', ','))}"></label>
+        <div class="xs">Le montant d'approche reste modifiable sur chaque course.</div></div>${enreg}`,
+    email: () => `<div class="card"><h2>Envoi direct des récaps</h2>
+        <div class="sm" style="margin-bottom:10px">Gratuit : les e-mails partent de ton Gmail (jusqu'à 100 par jour), PDF en pièce jointe. Installation unique, 10 minutes.</div>
+        <a class="btn sec" href="./aide-email.html" target="_blank" rel="noopener">Voir les étapes d'installation</a>
+        <button class="btn sec" id="copScript" style="margin-top:8px">1. Copier le script (avec ta clé)</button>
+        <label class="f" style="margin-top:10px"><span>2. Coller ici le lien du script (se termine par /exec)</span><input id="mailUrl" value="${esc((reg.envoiMail || {}).url || '')}" autocomplete="off" spellcheck="false" inputmode="url" placeholder="https://script.google.com/macros/s/…/exec"></label>
+        <button class="btn sec" id="testMail">3. Tester (m'envoyer un e-mail)</button>
+        <div id="mailEtat" class="xs" style="margin-top:6px">${(reg.envoiMail || {}).url ? 'Envoi direct activé.' : 'Pas encore activé.'}</div></div>`,
+    inviter: () => `<div class="card"><h2>Inviter un superviseur</h2>
+        <div class="sm" style="margin-bottom:10px">Pour qu'une autre personne ouvre son propre espace (ses courses, ses chauffeurs). Elle ne voit rien du tien, et toi rien du sien. Le code ne sert qu'une fois et expire après 7 jours.</div>
+        <div id="codeSupZone"></div>
+        <button class="btn" id="genSup">Créer et envoyer une invitation</button></div>`,
+    donnees: () => `<div class="card"><h2>Sauvegarde</h2>
+        <div class="sm" style="margin-bottom:10px">${partage ? 'Les courses sont gardées en ligne. Une copie de temps en temps (Fichiers ou Google Drive) reste prudente.' : 'Les courses sont gardées dans ce téléphone. Fais une sauvegarde chaque semaine (Fichiers ou Google Drive).'}
+        ${reg.derniereSauvegarde ? `<br>Dernière : ${new Date(reg.derniereSauvegarde).toLocaleDateString('fr-FR')}` : ''}</div>
+        <button class="btn sec" data-export="json">Sauvegarder toutes les courses</button>
+        <label class="btn sec" style="margin-top:10px">Restaurer une sauvegarde<input type="file" accept="application/json,.json" id="restaurer" hidden></label>
+        <div class="xs" style="margin-top:8px">Restaurer n'efface ni ne remplace rien : seules les courses absentes sont ajoutées.</div></div>`,
+    avance: () => `<div class="card"><h2>Itinéraires</h2>
+        <label class="f"><span>Clé OpenRouteService (facultatif, secours si le service IGN ne répond pas)</span><input id="ors" value="${esc(reg.cleOrs)}" autocomplete="off" spellcheck="false"></label></div>${enreg}`,
+  }[sec];
+  if (!page) { etat.sousCompte = ''; return rendre(); }
+  vue.innerHTML = page();
+  vue.addEventListener('input', () => { modifie = true; }, { once: true });
+
+  if (sec === 'fiche') {
+    let verifSiret = rv.siretVerif || null;
+    brancherRechercheSociete('rv', { societe: $('#rvSoc'), adresse: $('#rvAdrSoc'), res: $('#rvResSiret') }, (v) => { verifSiret = v; });
+    $('#enreg').onclick = async () => {
+      const r = reglages();
+      const frere = $('#frere').value.trim() || 'Moi';
+      if (partage && gestionChauffeurs.liste().some((x) => x.nom.toLowerCase() === frere.toLowerCase())) return erreur('Ce nom est déjà celui d\'un chauffeur : choisis-en un autre.');
+      const siret = chiffresSiret($('#rvSiret').value);
+      if (siret && !siretValide(siret)) return erreur('SIRET invalide (clé de contrôle).');
+      const adr = $('#dom').value.trim();
+      const b = $('#enreg'); b.disabled = true;
+      try {
+        if (adr && (!r.domicile || r.domicile.adresse !== adr || r.domicile.lat == null)) {
+          const g = await geocoder(adr);
+          if (!g) throw new Error('Adresse du domicile introuvable.');
+          r.domicile = { adresse: adr, ...g };
+        }
+        r.frere = frere;
+        r.releve = { ...rv, nom: $('#rvNom').value.trim(), societe: $('#rvSoc').value.trim(), siret, adresseSociete: $('#rvAdrSoc').value.trim(),
+          siretVerifie: !!(verifSiret && verifSiret.trouve && verifSiret.siret === siret && verifSiret.actif), siretVerif: verifSiret && verifSiret.siret === siret ? verifSiret : null };
+        fini(r);
+      } catch (e) { erreur(e.message); b.disabled = false; }
+    };
+  }
+  if (sec === 'vehicule') $('#enreg').onclick = () => {
     const r = reglages();
-    if (!r.envoiMail || !r.envoiMail.cle) {
-      const a = crypto.getRandomValues(new Uint8Array(18));
-      r.envoiMail = { url: '', cle: Array.from(a, (x) => x.toString(16).padStart(2, '0')).join('') };
-      enregistrerReglages(r);
-    }
-    return r.envoiMail;
-  };
-  $('#copScript').onclick = async () => {
-    const s = scriptGmail(confMail().cle);
-    try { await navigator.clipboard.writeText(s); toast('Script copié. Colle-le dans Apps Script.'); } catch { prompt('Copie ce script :', s); }
-  };
-  $('#mailUrl').onchange = () => {
-    const u = $('#mailUrl').value.trim();
-    if (u && !/^https:\/\/script\.google\.com\/.+\/exec$/.test(u)) { $('#mailEtat').textContent = 'Lien non reconnu : il doit commencer par https://script.google.com/ et finir par /exec.'; return; }
-    const r = reglages(); r.envoiMail = { ...confMail(), url: u }; enregistrerReglages(r);
-    $('#mailEtat').textContent = u ? 'Lien enregistré. Fais le test.' : 'Envoi direct désactivé.';
-  };
-  $('#testMail').onclick = async () => {
-    const c = reglages().envoiMail || {};
-    if (!c.url) return toast('Colle d\'abord le lien du script.');
-    const a = prompt('Adresse e-mail pour le test :', session.email || '');
-    if (!mailValide(a)) return;
-    $('#mailEtat').textContent = 'Envoi du test…';
-    try {
-      const { jsPDF } = await import('../vendor/jspdf.js');
-      const d = new jsPDF(); d.text('Test d\'envoi des recaps : tout fonctionne.', 20, 30);
-      const j = await envoyerMailDirect(c, a, 'Test envoi des récaps', 'Si tu lis cet e-mail avec un PDF joint, l\'envoi direct des récaps fonctionne.', d.output('blob'), 'test.pdf', '');
-      $('#mailEtat').textContent = `Test réussi : e-mail envoyé à ${a}.${j.reste != null ? ` Il reste ${j.reste} envois aujourd'hui.` : ''}`;
-    } catch (e) { $('#mailEtat').textContent = 'Échec du test : ' + e.message; }
-  };
-  const sig = padSignature($('#sig'), rv.signature || '');
-  let verifSiret = rv.siretVerif || null;
-  brancherRechercheSociete('rv', { societe: $('#rvSoc'), adresse: $('#rvAdrSoc'), res: $('#rvResSiret') }, (v) => { verifSiret = v; });
-  $('#sigEffacer').onclick = () => { sig.effacer(); $('#sigEtat').textContent = 'Signature effacée : appuie sur Enregistrer pour valider.'; };
-  $('#sigModifier').onclick = () => {
-    sig.deverrouiller(); $('#sigModifier').hidden = true; $('#sigEffacer').hidden = false;
-    $('#sigEtat').textContent = 'Tu peux signer à nouveau (Effacer pour repartir de zéro).';
-  };
-  $('#sig').addEventListener('pointerup', () => { if (!$('#sig').classList.contains('verrou')) $('#sigEtat').textContent = 'Appuie sur Enregistrer pour garder cette signature.'; });
-  $('#enreg').onclick = async () => {
-    const r = reglages();
-    const adr = $('#dom').value.trim();
-    const cen = $('#centre').value.trim();
-    r.frere = $('#frere').value.trim() || 'Moi';
-    if (partage && gestionChauffeurs.liste().some((x) => x.nom.toLowerCase() === r.frere.toLowerCase())) { $('#msg').innerHTML = '<div class="alerte erreur">Ce nom est déjà celui d\'un chauffeur : choisis-en un autre.</div>'; return; }
-    r.rayonPeriph = parseFloat($('#rayon').value.replace(',', '.')) || 4.5;
-    r.cleOrs = $('#ors').value.trim();
-    const siret = chiffresSiret($('#rvSiret').value);
     const im = formaterImmat($('#rvImmat').value);
-    if (siret && !siretValide(siret)) { $('#msg').innerHTML = '<div class="alerte erreur">SIRET invalide (clé de contrôle).</div>'; return; }
-    const cvSaisi = $('#rvCv').value.trim();
-    if (cvSaisi && !/^\d{1,2}$/.test(cvSaisi)) { $('#msg').innerHTML = '<div class="alerte erreur">Puissance fiscale : un nombre de CV (case P.6 de la carte grise), ex. 5.</div>'; return; }
-    if ($('#rvImmat').value.trim() && !im.ok) { $('#msg').innerHTML = '<div class="alerte erreur">Immatriculation non reconnue (format AB-123-CD).</div>'; return; }
-    r.releve = { nom: $('#rvNom').value.trim(), societe: $('#rvSoc').value.trim(), siret, modele: $('#rvModele').value.trim(), immat: im.ok ? im.texte : '', cv: $('#rvCv').value.trim(), signature: sig.valeur(), adresseSociete: $('#rvAdrSoc').value.trim(),
-      siretVerifie: !!(verifSiret && verifSiret.trouve && verifSiret.siret === siret && verifSiret.actif), siretVerif: verifSiret && verifSiret.siret === siret ? verifSiret : null };
+    const cv = $('#rvCv').value.trim();
+    if (cv && !/^\d{1,2}$/.test(cv)) return erreur('Puissance fiscale : un nombre de CV (case P.6 de la carte grise), ex. 5.');
+    if ($('#rvImmat').value.trim() && !im.ok) return erreur('Immatriculation non reconnue (format AB-123-CD).');
+    r.releve = { ...rv, immat: im.ok ? im.texte : '', cv, modele: $('#rvModele').value.trim() };
+    fini(r);
+  };
+  if (sec === 'signature') {
+    const sig = padSignature($('#sig'), rv.signature || '');
+    $('#sigEffacer').onclick = () => { sig.effacer(); modifie = true; $('#sigEtat').textContent = 'Signature effacée : appuie sur Enregistrer pour valider.'; };
+    $('#sigModifier').onclick = () => {
+      sig.deverrouiller(); $('#sigModifier').hidden = true; $('#sigEffacer').hidden = false;
+      $('#sigEtat').textContent = 'Tu peux signer à nouveau (Effacer pour repartir de zéro).';
+    };
+    $('#sig').addEventListener('pointerup', () => { if (!$('#sig').classList.contains('verrou')) { modifie = true; $('#sigEtat').textContent = 'Appuie sur Enregistrer pour garder cette signature.'; } });
+    $('#enreg').onclick = () => { const r = reglages(); r.releve = { ...rv, signature: sig.valeur() }; fini(r); };
+  }
+  if (sec === 'approche') $('#enreg').onclick = async () => {
+    const r = reglages();
+    const cen = $('#centre').value.trim();
+    const rayon = parseFloat($('#rayon').value.replace(',', '.'));
+    if (!(rayon > 0 && rayon < 50)) return erreur('Rayon du périphérique : un nombre de km, ex. 4,5.');
+    const b = $('#enreg'); b.disabled = true;
     try {
-      if (adr && (!r.domicile || r.domicile.adresse !== adr || r.domicile.lat == null)) {
-        const g = await geocoder(adr);
-        if (!g) throw new Error('Adresse du domicile introuvable.');
-        r.domicile = { adresse: adr, ...g };
-      }
       if (cen && (cen !== r.centre.adresse || r.centre.lat == null)) {
         const g = await geocoder(cen);
         if (!g) throw new Error('Point « Nantes centre » introuvable.');
         r.centre = { adresse: cen, ...g };
       }
-      enregistrerReglages(r);
-      toast('Enregistré.');
-      rendre();
-    } catch (e) {
-      $('#msg').innerHTML = `<div class="alerte erreur">${esc(e.message)}</div>`;
-    }
+      r.rayonPeriph = rayon;
+      fini(r);
+    } catch (e) { erreur(e.message); b.disabled = false; }
   };
-  $('#restaurer').onchange = async (e) => {
+  if (sec === 'avance') $('#enreg').onclick = () => { const r = reglages(); r.cleOrs = $('#ors').value.trim(); fini(r); };
+  if (sec === 'inviter') $('#genSup').onclick = async () => {
+    const b = $('#genSup'); b.disabled = true;
+    try {
+      const code = await inviterSuperviseur();
+      const lien = `${location.origin}${location.pathname}#s=${code}`;
+      $('#codeSupZone').innerHTML = `<div class="kv"><span>Code</span><b>${esc(afficherCode(code))}</b></div><div class="xs" style="margin:4px 0 10px">Valable 7 jours, une seule fois.</div>`;
+      const texte = `Bonjour, voici ton invitation pour ouvrir ton espace superviseur (relevé des courses et IK) : ${lien}\nCode : ${afficherCode(code)} (valable 7 jours). Bouton « Superviseur », puis « Première fois ».`;
+      if (navigator.share) { try { await navigator.share({ text: texte }); } catch { /* annulé */ } }
+      else { try { await navigator.clipboard.writeText(texte); toast('Invitation copiée.'); } catch { prompt('Copie ce texte :', texte); } }
+    } catch (e) { toast('Invitation impossible : ' + texteErreur(e)); }
+    finally { b.disabled = false; }
+  };
+  if (sec === 'email') {
+    const confMail = () => {
+      const r = reglages();
+      if (!r.envoiMail || !r.envoiMail.cle) {
+        const a = crypto.getRandomValues(new Uint8Array(18));
+        r.envoiMail = { url: '', cle: Array.from(a, (x) => x.toString(16).padStart(2, '0')).join('') };
+        enregistrerReglages(r);
+      }
+      return r.envoiMail;
+    };
+    modifie = false; vue.addEventListener('input', () => { modifie = false; }); // enregistré automatiquement
+    $('#copScript').onclick = async () => {
+      const s = scriptGmail(confMail().cle);
+      try { await navigator.clipboard.writeText(s); toast('Script copié. Colle-le dans Apps Script.'); } catch { prompt('Copie ce script :', s); }
+    };
+    $('#mailUrl').onchange = () => {
+      const u = $('#mailUrl').value.trim();
+      if (u && !/^https:\/\/script\.google\.com\/.+\/exec$/.test(u)) { $('#mailEtat').textContent = 'Lien non reconnu : il doit commencer par https://script.google.com/ et finir par /exec.'; return; }
+      const r = reglages(); r.envoiMail = { ...confMail(), url: u }; enregistrerReglages(r);
+      $('#mailEtat').textContent = u ? 'Lien enregistré. Fais le test.' : 'Envoi direct désactivé.';
+    };
+    $('#testMail').onclick = async () => {
+      const c = reglages().envoiMail || {};
+      if (!c.url) return toast('Colle d\'abord le lien du script.');
+      const a = await feuille({ titre: 'Adresse pour le test', champ: { type: 'email', placeholder: session.email || 'ton e-mail' }, ok: 'Envoyer le test' });
+      const dest = (a || '').trim() || session.email;
+      if (!a && a !== '') return;
+      if (!mailValide(dest)) return toast('Adresse e-mail invalide.');
+      $('#mailEtat').textContent = 'Envoi du test…';
+      try {
+        const { jsPDF } = await import('../vendor/jspdf.js');
+        const d = new jsPDF(); d.text('Test d\'envoi des recaps : tout fonctionne.', 20, 30);
+        const j = await envoyerMailDirect(c, dest, 'Test envoi des récaps', 'Si tu lis cet e-mail avec un PDF joint, l\'envoi direct des récaps fonctionne.', d.output('blob'), 'test.pdf', '');
+        $('#mailEtat').textContent = `Test réussi : e-mail envoyé à ${dest}.${j.reste != null ? ` Il reste ${j.reste} envois aujourd'hui.` : ''}`;
+      } catch (e) { $('#mailEtat').textContent = 'Échec du test : ' + e.message; }
+    };
+  }
+  if (sec === 'donnees') $('#restaurer').onchange = async (e) => {
     const f = e.target.files[0];
     if (!f) return;
     try {
       let j; try { j = JSON.parse(await f.text()); } catch { throw new Error('ce fichier n\'est pas une sauvegarde de l\'appli (.json).'); }
       if (!j || !Array.isArray(j.courses)) throw new Error('ce fichier n\'est pas une sauvegarde de l\'appli.');
-      if (!confirm(`Importer les ${j.courses.length} courses de la sauvegarde ? Les courses déjà présentes sont gardées.`)) return;
+      if (!(await confirmer(`Importer les ${j.courses.length} courses de la sauvegarde ?\n\nSeules les courses absentes sont ajoutées : rien n'est remplacé ni effacé.`, { ok: 'Importer' }))) return;
       const r = await courses.importer(j.courses);
       // réglages : seulement ceux encore vides (ne remplace ni la fiche, ni la signature, ni le domicile actuels)
       if (j.reglages) { const act = reglages(); const comp = {}; for (const [k, v] of Object.entries(j.reglages)) if (act[k] == null || act[k] === '' || (Array.isArray(act[k]) && !act[k].length)) comp[k] = v; enregistrerReglages({ ...act, ...comp }); }
@@ -1018,11 +1150,11 @@ function ecranFicheChauffeur() {
       <button class="btn warn" id="regen">Réinitialiser l'accès</button></div>`;
   $('#envLien').onclick = () => envoyerLien(ch.acces);
   if ($('#detacher')) $('#detacher').onclick = async () => {
-    if (!confirm(`Détacher le compte de ${ch.nom} ?\n\nIl ne pourra plus se connecter avec ce compte. Ses courses sont gardées. Envoie-lui ensuite une nouvelle invitation.`)) return;
+    if (!(await confirmer(`Détacher le compte de ${ch.nom} ?\n\nIl ne pourra plus se connecter avec ce compte. Ses courses sont gardées. Envoie-lui ensuite une nouvelle invitation.`))) return;
     try { await gestionChauffeurs.detacher(ch.acces); toast('Compte détaché.'); rendre(); } catch (e) { toast('Impossible : ' + e.message); }
   };
   $('#regen').onclick = async () => {
-    if (!confirm(`Réinitialiser l'accès de ${ch.nom} ?\n\nSon ancien lien et son compte ne marcheront plus. Ses courses sont gardées. Envoie-lui ensuite la nouvelle invitation.`)) return;
+    if (!(await confirmer(`Réinitialiser l'accès de ${ch.nom} ?\n\nSon ancien lien et son compte ne marcheront plus. Ses courses sont gardées. Envoie-lui ensuite la nouvelle invitation.`, { ok: 'Réinitialiser', danger: true }))) return;
     const b = $('#regen'); b.disabled = true; b.textContent = 'Réinitialisation…';
     try {
       const nouvel = await gestionChauffeurs.regenerer(ch.acces);
@@ -1443,7 +1575,7 @@ async function ecranIk() {
 
 // ---------- Connexion ----------
 
-const ERREURS_AUTH = { 'auth/invalid-credential': 'E-mail ou mot de passe incorrect.', 'auth/wrong-password': 'Mot de passe incorrect.', 'auth/user-not-found': 'Compte inconnu.',
+const ERREURS_AUTH = { 'auth/invalid-credential': 'E-mail ou mot de passe incorrect.', 'auth/wrong-password': 'E-mail ou mot de passe incorrect.', 'auth/user-not-found': 'E-mail ou mot de passe incorrect.',
   'auth/email-already-in-use': 'Un compte existe déjà avec cet e-mail : connecte-toi.', 'auth/weak-password': 'Mot de passe trop court (6 caractères minimum).',
   'auth/invalid-email': 'E-mail invalide.', 'auth/missing-password': 'Saisis un mot de passe.', 'auth/network-request-failed': 'Pas de réseau.',
   'auth/too-many-requests': 'Trop d\'essais, réessaie dans quelques minutes.', 'permission-denied': 'Accès refusé.' };
@@ -1451,10 +1583,11 @@ const msgErreur = (e) => `<div class="alerte erreur">${esc(ERREURS_AUTH[e.code] 
 const entrer = () => { document.querySelector('.tabs').hidden = false; etat.onglet = 'courses'; aller('courses'); };
 const champsCompte = (nouveau) => `
   <label class="f"><span>E-mail</span><input id="email" type="email" autocomplete="username" inputmode="email" autocapitalize="off"></label>
-  <label class="f"><span>Mot de passe${nouveau ? ' (6 caractères minimum)' : ''}</span><input id="mdp" type="password" autocomplete="${nouveau ? 'new-password' : 'current-password'}"></label>
+  <label class="f"><span>Mot de passe${nouveau ? ' (8 caractères minimum)' : ''}</span><input id="mdp" type="password" autocomplete="${nouveau ? 'new-password' : 'current-password'}"></label>
   ${nouveau ? '<label class="f"><span>Confirme le mot de passe</span><input id="mdp2" type="password" autocomplete="new-password"></label>' : ''}`;
 const mdpOk = () => {
   if (!$('#mdp2')) return true;
+  if ($('#mdp').value.length < 8) { $('#msg').innerHTML = '<div class="alerte erreur">Mot de passe trop court : 8 caractères minimum.</div>'; return false; }
   if ($('#mdp').value !== $('#mdp2').value) { $('#msg').innerHTML = '<div class="alerte erreur">Les deux mots de passe ne sont pas identiques.</div>'; return false; }
   return true;
 };
@@ -1463,6 +1596,7 @@ const mdpOk = () => {
 function ecranConnexion() {
   document.querySelector('.tabs').hidden = true;
   if (session.invitation && !etat.accueil) etat.accueil = 'ch-nouveau';
+  if (session.invitationSup && !etat.accueil) etat.accueil = 'sup-nouveau';
   const mode = etat.accueil || '';
   const retour = () => { etat.accueil = ''; rendre(); };
   if (!mode) {
@@ -1493,6 +1627,8 @@ function ecranConnexion() {
   entete(sup ? 'Superviseur' : 'Chauffeur', retour);
   const titre = sup ? (nouveau ? 'Créer mon espace superviseur' : 'Connexion superviseur') : (nouveau ? 'Créer mon compte chauffeur' : 'Connexion chauffeur');
   vue.innerHTML = `<div class="card bord-${sup ? 'sup' : 'ch'}"><h2>${titre}</h2>
+    ${sup && nouveau ? `<div class="sm" style="margin-bottom:8px">L'ouverture d'un espace superviseur se fait sur invitation d'un superviseur existant.</div>
+      <label class="f"><span>Code d'invitation superviseur</span><input id="codeSup" value="${esc(afficherCode(session.invitationSup || ''))}" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="ABCD-1234" style="font-size:22px;letter-spacing:.12em;text-align:center"></label>` : ''}
     ${!sup && nouveau ? `<label class="f"><span>Code d'invitation (reçu de ton superviseur)</span><input id="codeInv" value="${esc(afficherCode(session.invitation || ''))}" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="ABCD-1234" style="font-size:22px;letter-spacing:.12em;text-align:center"></label>` : ''}
     ${champsCompte(nouveau)}
     <div id="msg"></div>
@@ -1514,7 +1650,11 @@ function ecranConnexion() {
         const code = normaliserCode($('#codeInv').value);
         if (code.length !== 8) throw new Error('Le code d\'invitation fait 8 caractères (ex. ABCD-1234).');
         await creerCompteChauffeur($('#email').value, $('#mdp').value, { code });
-      } else await connexion($('#email').value, $('#mdp').value, nouveau);
+      } else {
+        if (sup && nouveau && normaliserCode($('#codeSup').value).length !== 8) throw new Error('Le code d\'invitation superviseur fait 8 caractères (ex. ABCD-1234).');
+        await connexion($('#email').value, $('#mdp').value, nouveau, nouveau ? $('#codeSup').value : null);
+        delete session.invitationSup; history.replaceState(null, '', location.pathname + location.search);
+      }
       etat.accueil = '';
       if (session.role === 'rattacher') return rendre();
       entrer();

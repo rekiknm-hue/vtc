@@ -19,11 +19,30 @@ async function attendu(lib, refuse, f) {
   res.push(bon); console.log(bon ? '✓' : '✗ ÉCHEC', refuse ? 'REFUSÉ attendu :' : 'AUTORISÉ attendu :', lib, '→', ok ? 'autorisé' : 'refusé');
 }
 const t = Date.now();
+// Écriture « administrateur » sur l'émulateur (passe outre les règles) : amorce les invitations superviseur
+async function admin(chemin, champs) {
+  const fields = Object.fromEntries(Object.entries(champs).map(([k, v]) => [k, v instanceof Date ? { timestampValue: v.toISOString() } : { stringValue: String(v) }]));
+  const r = await fetch(`http://127.0.0.1:8080/v1/projects/demo-releve/databases/(default)/documents/${chemin}`, { method: 'PATCH', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' }, body: JSON.stringify({ fields }) });
+  if (!r.ok) throw new Error('admin ' + r.status);
+}
+const expire = new Date(Date.now() + 7 * 86400000);
+await admin(`invitationsSup/SUPA${String(t).slice(-4)}`, { owner: 'admin', expire });
+await admin(`invitationsSup/SUPB${String(t).slice(-4)}`, { owner: 'admin', expire });
 // Deux superviseurs
 const A = await client('A'); const ua = (await createUserWithEmailAndPassword(A.auth, `a${t}@t.fr`, 'secret123')).user.uid;
 const B = await client('B'); const ub = (await createUserWithEmailAndPassword(B.auth, `b${t}@t.fr`, 'secret123')).user.uid;
-await setDoc(doc(A.db, 'espaces', ua), { reglages: { frere: 'Moi' }, ik: { bolt: { '2026-12': 100 } } });
-await setDoc(doc(B.db, 'espaces', ub), { reglages: { frere: 'Naim' } });
+console.log('\n— Ouverture des espaces superviseur (sur invitation)');
+await attendu('A ouvre son espace SANS invitation', true, () => setDoc(doc(A.db, 'espaces', ua), { reglages: {} }));
+await attendu('A ouvre son espace avec un faux code', true, () => setDoc(doc(A.db, 'espaces', ua), { invitationSup: 'FAUXCODE', reglages: {} }));
+await attendu('A ouvre son espace avec son invitation', false, () => setDoc(doc(A.db, 'espaces', ua), { invitationSup: `SUPA${String(t).slice(-4)}`, reglages: { frere: 'Moi' }, ik: { bolt: { '2026-12': 100 } } }));
+await attendu('A efface l\'invitation utilisée', false, () => deleteDoc(doc(A.db, 'invitationsSup', `SUPA${String(t).slice(-4)}`)));
+await setDoc(doc(B.db, 'espaces', ub), { invitationSup: `SUPB${String(t).slice(-4)}`, reglages: { frere: 'Naim' } });
+await admin(`invitationsSup/VIEILLE${String(t).slice(-1)}`, { owner: 'admin', expire: new Date(Date.now() - 86400000) });
+const Q = await client('Q'); await createUserWithEmailAndPassword(Q.auth, `q${t}@t.fr`, 'secret123');
+await attendu('un inconnu ouvre un espace avec une invitation EXPIRÉE', true, () => setDoc(doc(Q.db, 'espaces', Q.auth.currentUser.uid), { invitationSup: `VIEILLE${String(t).slice(-1)}`, reglages: {} }));
+await attendu('un inconnu sans espace crée un chauffeur', true, () => setDoc(doc(Q.db, 'chauffeurs', `q${t}-111111`), { owner: Q.auth.currentUser.uid, nom: 'X', actif: true }));
+await attendu('A (superviseur) crée une invitation superviseur', false, () => setDoc(doc(A.db, 'invitationsSup', `NEW${String(t).slice(-5)}`), { owner: ua, creeLe: 'x', expire }));
+await attendu('un inconnu crée une invitation superviseur', true, () => setDoc(doc(Q.db, 'invitationsSup', 'PIRATE99'), { owner: Q.auth.currentUser.uid, creeLe: 'x', expire }));
 const accA = `lienA${t}-1234`, accB = `lienB${t}-5678`;
 await setDoc(doc(A.db, 'chauffeurs', accA), { owner: ua, nom: 'Karim', actif: true });
 await setDoc(doc(B.db, 'chauffeurs', accB), { owner: ub, nom: 'Yanis', actif: true });
@@ -83,7 +102,6 @@ await attendu('B crée une invitation au nom de A', true, () => setDoc(doc(B.db,
 const S = await client('S'); const us = (await createUserWithEmailAndPassword(S.auth, `s${t}@t.fr`, 'secret123')).user.uid;
 await attendu('Sami marque son compte « chauffeur »', false, () => setDoc(doc(S.db, 'comptes', us), { role: 'chauffeur', creeLe: 'x' }));
 await attendu('Sami se donne un autre rôle', true, () => setDoc(doc(S.db, 'comptes', us), { role: 'superviseur' }));
-await attendu('Sami efface sa marque chauffeur (pour redevenir superviseur)', true, () => deleteDoc(doc(S.db, 'comptes', us)));
 await attendu('Sami liste toutes les invitations', true, () => getDocs(collection(S.db, 'invitations')));
 await attendu('Sami lit son invitation (code exact)', false, () => getDoc(doc(S.db, 'invitations', inv)));
 await attendu('Sami (compte chauffeur) liste les chauffeurs de A via owner', true, () => getDocs(query(collection(S.db, 'chauffeurs'), where('owner', '==', ua))));
@@ -107,7 +125,16 @@ await attendu('le superviseur A détache le compte de Sami', false, () => setDoc
 await setDoc(doc(A.db, 'chauffeurs', accA2), { actif: false }, { merge: true });
 await attendu('compte chauffeur rattache une fiche désactivée', true, () => setDoc(doc(Z.db, 'chauffeurs', accA2), { compte: uz, compteEmail: 'z', compteLe: 'z' }, { merge: true }));
 await attendu('le frère A garde ses droits superviseur (sans marque chauffeur)', false, () => getDoc(doc(A.db, 'espaces', ua)));
+console.log('\n— Expiration des invitations chauffeur et suppression de compte');
+await setDoc(doc(A.db, 'chauffeurs', accA2), { actif: true }, { merge: true });
+await setDoc(doc(A.db, 'invitations', `EXP${String(t).slice(-5)}`), { acces: accA2, owner: ua, expire: new Date(Date.now() - 1000) });
+await attendu('lire une invitation chauffeur expirée', true, () => getDoc(doc(Z.db, 'invitations', `EXP${String(t).slice(-5)}`)));
+await attendu('Sami se rattache à nouveau à la fiche', false, () => setDoc(doc(S.db, 'chauffeurs', accA2), { compte: us, compteEmail: 's', compteLe: 's' }, { merge: true }));
+await attendu('Sami se détache de sa fiche (suppression de son compte)', false, () => setDoc(doc(S.db, 'chauffeurs', accA2), { compte: null, compteEmail: null, compteLe: null, compteSupprimeLe: 'x' }, { merge: true }));
+await attendu('Sami détaché lit encore les courses', true, () => getDocs(collection(S.db, `chauffeurs/${accA2}/courses`)));
+await attendu('Sami efface sa marque chauffeur', false, () => deleteDoc(doc(S.db, 'comptes', us)));
+await attendu('Sami (sans marque, sans espace) n\'est pas superviseur', true, () => getDocs(query(collection(S.db, 'chauffeurs'), where('owner', '==', us))));
 
 console.log(`\n${res.filter(Boolean).length}/${res.length} vérifications OK`);
-for (const c of [A, B, K, X, S, Z]) await deleteApp(c.app);
+for (const c of [A, B, K, X, S, Z, Q]) await deleteApp(c.app);
 process.exit(0);

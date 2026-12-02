@@ -2,7 +2,7 @@
 //  - « téléphone seul » (pas de base configurée) : IndexedDB + réglages en localStorage ;
 //  - « base partagée » (Firebase) : le superviseur (le frère) voit tout, chaque chauffeur ne voit que ses courses.
 // Tous les écrans passent par ce fichier.
-import { FIREBASE, EMULATEUR } from './config.js';
+import { FIREBASE, EMULATEUR, APPCHECK } from './config.js';
 
 // ---------- Réglages (copie locale, synchronisée avec la base en mode partagé) ----------
 
@@ -67,6 +67,8 @@ async function chargerFirebase() {
     m.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
     m.connectFirestoreEmulator(db, '127.0.0.1', 8080);
   }
+  // App Check : seules les pages de l'appli peuvent parler à la base (activé quand la clé est renseignée)
+  if (APPCHECK && !EMULATEUR) { try { m.initializeAppCheck(app, { provider: new m.ReCaptchaV3Provider(APPCHECK), isTokenAutoRefreshEnabled: true }); } catch { /* sans App Check */ } }
   fb = { ...m, auth, db };
   return fb;
 }
@@ -82,6 +84,8 @@ export async function demarrer() {
   }
   const inv = new URLSearchParams(location.hash.slice(1)).get('i');
   if (inv) session.invitation = normaliserCode(inv);
+  const invSup = new URLSearchParams(location.hash.slice(1)).get('s');
+  if (invSup) session.invitationSup = normaliserCode(invSup);
   const user = await new Promise((ok) => { const off = fb.onAuthStateChanged(fb.auth, (u) => { off(); ok(u); }); });
   if (user && !user.isAnonymous) { await apresConnexion(user); return session; }
   // Le lien n'est mémorisé qu'après un code valide : ouvrir un lien sans code ne bloque pas l'appli
@@ -128,7 +132,7 @@ export async function rattacher({ code, acces }) {
   const uid = fb.auth.currentUser.uid;
   if (code) {
     const i = await fb.getDoc(fb.doc(fb.db, 'invitations', normaliserCode(code))).catch(() => null);
-    if (!i || !i.exists()) throw new Error('Code d\'invitation inconnu ou déjà utilisé. Demande un nouveau code à ton superviseur.');
+    if (!i || !i.exists()) throw erreurInvitation();
     acces = i.data().acces;
   }
   const f = await fb.getDoc(fb.doc(fb.db, 'chauffeurs', acces)).catch(() => null);
@@ -150,7 +154,7 @@ export async function creerCompteChauffeur(email, mdp, { code, acces }) {
     // vérifie le code avant de créer le compte (évite un compte orphelin si le code est faux)
     if (!fb.auth.currentUser) await fb.signInAnonymously(fb.auth);
     const i = await fb.getDoc(fb.doc(fb.db, 'invitations', normaliserCode(code))).catch(() => null);
-    if (!i || !i.exists()) throw new Error('Code d\'invitation inconnu ou déjà utilisé. Demande un nouveau code à ton superviseur.');
+    if (!i || !i.exists()) throw erreurInvitation();
   }
   const cred = await fb.createUserWithEmailAndPassword(fb.auth, email.trim(), mdp);
   await fb.setDoc(fb.doc(fb.db, 'comptes', cred.user.uid), { role: 'chauffeur', creeLe: new Date().toISOString() });
@@ -174,11 +178,45 @@ async function chargerChauffeurs() {
   session.chauffeurs = s.docs.map((d) => ({ acces: d.id, ...d.data() })).sort((a, b) => a.nom.localeCompare(b.nom));
 }
 
-export async function connexion(email, mdp, creer) {
+const SEPT_JOURS = 7 * 86400000;
+const erreurInvitation = () => new Error('Code d\'invitation inconnu, expiré ou déjà utilisé. Demande un nouveau code.');
+
+/** Connexion, ou création d'un espace superviseur (sur invitation d'un superviseur existant). */
+export async function connexion(email, mdp, creer, codeSup) {
   await chargerFirebase();
-  const f = creer ? fb.createUserWithEmailAndPassword : fb.signInWithEmailAndPassword;
-  const cred = await f(fb.auth, email.trim(), mdp);
-  if (creer) await ouvrirSuperviseur(cred.user); else await apresConnexion(cred.user);
+  if (!creer) {
+    const cred = await fb.signInWithEmailAndPassword(fb.auth, email.trim(), mdp);
+    await apresConnexion(cred.user);
+    return;
+  }
+  const code = normaliserCode(codeSup);
+  if (!fb.auth.currentUser) await fb.signInAnonymously(fb.auth);
+  const i = await fb.getDoc(fb.doc(fb.db, 'invitationsSup', code)).catch(() => null);
+  if (!i || !i.exists()) throw erreurInvitation();
+  const cred = await fb.createUserWithEmailAndPassword(fb.auth, email.trim(), mdp);
+  await fb.setDoc(fb.doc(fb.db, 'espaces', cred.user.uid), { invitationSup: code, creeLe: new Date().toISOString(), reglages: {} });
+  await fb.deleteDoc(fb.doc(fb.db, 'invitationsSup', code)).catch(() => {});
+  await ouvrirSuperviseur(cred.user);
+}
+
+/** Invitation à ouvrir un nouvel espace superviseur (8 caractères, 7 jours, usage unique). */
+export async function inviterSuperviseur() {
+  const code = nouvelleInvitation();
+  await fb.setDoc(fb.doc(fb.db, 'invitationsSup', code), { owner: session.uid, creeLe: new Date().toISOString(), expire: new Date(Date.now() + SEPT_JOURS) });
+  return code;
+}
+
+/** Chauffeur : supprime son compte. Sa fiche est détachée ; ses courses restent chez le superviseur
+ *  (preuve des missions et des montants). Demande le mot de passe (sécurité de Firebase). */
+export async function supprimerMonCompte(mdp) {
+  const u = fb.auth.currentUser;
+  await fb.reauthenticateWithCredential(u, fb.EmailAuthProvider.credential(u.email, mdp));
+  if (session.acces) await fb.setDoc(fb.doc(fb.db, 'chauffeurs', session.acces), { compte: null, compteEmail: null, compteLe: null, compteSupprimeLe: new Date().toISOString() }, { merge: true });
+  await fb.deleteDoc(fb.doc(fb.db, 'comptes', u.uid)).catch(() => {});
+  await fb.deleteUser(u);
+  localStorage.clear();
+  location.hash = '';
+  location.reload();
 }
 
 export async function motDePasseOublie(email) {
@@ -243,9 +281,10 @@ export const chauffeurs = {
     if (f.invitation) {
       const i = await fb.getDoc(fb.doc(fb.db, 'invitations', f.invitation)).catch(() => null);
       if (i && i.exists()) return f.invitation;
+      await fb.deleteDoc(fb.doc(fb.db, 'invitations', f.invitation)).catch(() => {}); // expirée : on la retire
     }
     const code = nouvelleInvitation();
-    await fb.setDoc(fb.doc(fb.db, 'invitations', code), { acces, owner: session.uid, creeLe: new Date().toISOString() });
+    await fb.setDoc(fb.doc(fb.db, 'invitations', code), { acces, owner: session.uid, creeLe: new Date().toISOString(), expire: new Date(Date.now() + SEPT_JOURS) });
     await fb.setDoc(fb.doc(fb.db, 'chauffeurs', acces), { invitation: code }, { merge: true });
     const ch = session.chauffeurs.find((x) => x.acces === acces); if (ch) ch.invitation = code;
     return code;

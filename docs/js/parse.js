@@ -201,6 +201,7 @@ function trouverAdresses(lignes) {
       .replace(/^[A-Za-zÀ-ÿ]\s+(?=\d)/, '') // icône lue comme une lettre : « Q 6 allée… »
       .replace(/[\s,-]+$/, '')
       .replace(/\s+/g, ' ')
+      .replace(/\b(de|du) ia\b/gi, '$1 la') // « l » lu comme « i » : « de ia Corbinerie »
       .trim();
     adresses.push({ ligne: i, texte: (voie ? voie + ', ' : '') + cp[1] + ' ' + ville });
   }
