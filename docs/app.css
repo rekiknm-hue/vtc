@@ -90,7 +90,10 @@ textarea{min-height:170px;resize:vertical}
 .choix{display:flex;align-items:center;gap:14px;width:100%;border:0;background:var(--card);border-radius:14px;padding:14px;margin-bottom:8px;text-align:left;font:inherit;color:inherit;cursor:pointer;min-height:64px}
 .choix .ico{font-size:24px;width:32px;text-align:center}
 .choix b{display:block;font-size:16px}.choix small{display:block;color:var(--mut);font-size:13px}
-.ch{padding:0;overflow:hidden}
+.ch{padding:0;overflow:hidden;position:relative}
+.poubelle{position:absolute;top:6px;right:6px;z-index:1;width:44px;height:44px;border:0;background:none;color:#9ca3af;border-radius:12px;cursor:pointer;display:flex;align-items:center;justify-content:center}
+.poubelle svg{width:21px;height:21px}.poubelle:active{background:#fee2e2;color:var(--red)}
+.ch .ch-tete{padding-right:52px}
 .ch.inactif{opacity:.65}
 .ch-tete{display:flex;align-items:center;gap:12px;width:100%;border:0;background:none;padding:14px 16px;text-align:left;font:inherit;color:inherit;cursor:pointer}
 .ch-tete .grow{flex:1;overflow:hidden}.ch-tete b{display:block;font-size:16px}.ch-tete .xs{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

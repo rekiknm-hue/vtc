@@ -27,7 +27,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
-const VERSION = '1.3';
+const VERSION = '1.4';
 const SEUIL = 90; // px de glissement pour supprimer
 function activerGlissement(liste) {
   vue.querySelectorAll('.it[data-detail]').forEach((el) => {
@@ -81,7 +81,7 @@ function aller(ecran, extra = {}) {
 
 document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => {
   etat.onglet = b.dataset.onglet;
-  etat.voirSupprimees = false;
+  etat.voirSupprimees = false; etat.voirChSuppr = false;
   if (b.dataset.onglet === 'ik') periodeIk = periodeMois(etat.mois); // même mois que l'onglet Courses
   aller(b.dataset.onglet, { brouillon: null });
 }));
@@ -537,12 +537,26 @@ function ecranChauffeurs() {
     };
     return;
   }
-  const l = [...gestionChauffeurs.liste()].sort((a, b) => (b.actif - a.actif) || a.nom.localeCompare(b.nom, 'fr'));
+  const tous = gestionChauffeurs.liste();
+  const suppr = tous.filter((x) => x.supprime);
+  const l = (etat.voirChSuppr ? suppr : tous.filter((x) => !x.supprime)).sort((a, b) => (b.actif - a.actif) || a.nom.localeCompare(b.nom, 'fr'));
   const sousTitre = (ch) => {
     const v = ch.vehicule || {}, so = ch.societe || {};
     const bouts = [v.immat, v.modele, so.nom].filter(Boolean);
     return bouts.length ? bouts.map(esc).join(' · ') : 'Fiche à compléter';
   };
+  if (etat.voirChSuppr) {
+    vue.innerHTML = `<div class="alerte" style="background:#eff6ff;border-color:#bfdbfe;color:#1e3a8a">Chauffeurs supprimés : leur lien ne marche plus, leurs courses restent dans l'onglet Courses et les exports.</div>
+      ${l.map((ch) => `<div class="card ch inactif"><div class="ch-tete"><span class="avatar">${esc((ch.prenom || ch.nom || '?').trim().charAt(0).toUpperCase())}</span>
+        <span class="grow"><b>${esc(ch.nom)}</b><span class="xs">${sousTitre(ch)}</span></span></div>
+        <div class="ch-actions"><button class="btn sec" data-restaurer="${esc(ch.acces)}">Restaurer</button></div></div>`).join('') || '<div class="vide">Aucun chauffeur supprimé.</div>'}
+      <button class="btn lien" id="voirChSuppr">‹ Revenir aux chauffeurs</button>`;
+    $('#voirChSuppr').onclick = () => { etat.voirChSuppr = false; rendre(); };
+    vue.querySelectorAll('[data-restaurer]').forEach((b) => b.onclick = async () => {
+      await gestionChauffeurs.restaurer(b.dataset.restaurer); toast('Chauffeur restauré.'); rendre();
+    });
+    return;
+  }
   vue.innerHTML = `
     <div class="card"><h2>Ajouter un chauffeur</h2>
       <div class="g2" style="grid-template-columns:1fr auto"><input id="nouveauCh" placeholder="Prénom (ou prénom et nom)" autocapitalize="words">
@@ -550,6 +564,7 @@ function ecranChauffeurs() {
       <div class="xs" style="margin-top:8px">Chaque chauffeur reçoit un lien et un code. Il ne voit que ses courses et ce qui lui est dû.</div></div>
     ${l.length ? '' : '<div class="vide">Aucun chauffeur pour l\'instant.</div>'}
     ${l.map((ch) => `<div class="card ch${ch.actif ? '' : ' inactif'}">
+      <button class="poubelle" data-suppr="${esc(ch.acces)}" aria-label="Supprimer ${esc(ch.nom)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></svg></button>
       <button class="ch-tete" data-fiche="${esc(ch.acces)}">
         <span class="avatar">${esc((ch.prenom || ch.nom || '?').trim().charAt(0).toUpperCase())}</span>
         <span class="grow"><b>${esc(ch.nom)}</b><span class="xs">${sousTitre(ch)}</span></span>
@@ -558,11 +573,23 @@ function ecranChauffeurs() {
       <div class="ch-actions">
         ${ch.actif ? `<button class="btn" data-lien="${esc(ch.acces)}">Envoyer le lien</button>` : ''}
         <button class="btn ${ch.actif ? 'warn' : 'sec'}" data-actif="${esc(ch.acces)}" data-v="${ch.actif ? '0' : '1'}">${ch.actif ? 'Désactiver' : 'Réactiver'}</button>
-      </div></div>`).join('')}`;
+      </div></div>`).join('')}
+    ${suppr.length ? `<button class="btn lien" id="voirChSuppr">Voir les chauffeurs supprimés (${suppr.length})</button>` : ''}`;
+  if ($('#voirChSuppr')) $('#voirChSuppr').onclick = () => { etat.voirChSuppr = true; rendre(); };
+  vue.querySelectorAll('[data-suppr]').forEach((b) => b.onclick = async () => {
+    const ch = tous.find((x) => x.acces === b.dataset.suppr);
+    if (!confirm(`Supprimer ${ch.nom} ?\n\nSon lien ne marchera plus. S'il a déjà des courses, elles sont gardées (onglet Courses, exports) et le chauffeur reste restaurable.`)) return;
+    try {
+      const r = await gestionChauffeurs.supprimer(ch.acces);
+      if (r === 'masque') toastAnnuler(`${ch.nom} supprimé.`, async () => { await gestionChauffeurs.restaurer(ch.acces); rendre(); });
+      else toast(`${ch.nom} supprimé (aucune course).`);
+      rendre();
+    } catch (e) { toast('Suppression impossible : ' + e.message); }
+  });
   $('#ajoutCh').onclick = async () => {
     const nom = $('#nouveauCh').value.trim();
     if (!nom) return toast('Saisis le nom du chauffeur.');
-    if (gestionChauffeurs.liste().some((x) => x.nom.toLowerCase() === nom.toLowerCase() && x.actif)) return toast('Ce chauffeur existe déjà.');
+    if (gestionChauffeurs.liste().some((x) => x.nom.toLowerCase() === nom.toLowerCase() && !x.supprime)) return toast('Ce chauffeur existe déjà (ou est désactivé : réactive-le).');
     try {
       const { lien, code } = await gestionChauffeurs.creer(nom);
       toast(`${nom} ajouté. Complète sa fiche, puis envoie-lui son lien.`);

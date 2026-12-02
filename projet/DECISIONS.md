@@ -39,3 +39,4 @@
 ## 02/12 17h : onglets
 - 4 onglets : Courses (ajout par le bouton +), IK, Chauffeurs, Compte. Les chauffeurs voient Courses et Compte.
 - Changement d’affichage uniquement : aucune donnée déplacée ni supprimée, base et règles inchangées.
+- Supprimer un chauffeur (poubelle + confirmation) : effacé seulement s’il n’a aucune course ; sinon masqué (lien coupé), courses gardées, restaurable via « Voir les chauffeurs supprimés ».

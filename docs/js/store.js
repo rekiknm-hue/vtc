@@ -172,6 +172,22 @@ export const chauffeurs = {
     await fb.setDoc(fb.doc(fb.db, 'chauffeurs', acces), JSON.parse(JSON.stringify(champs)), { merge: true });
     await chargerChauffeurs();
   },
+  /**
+   * Retire un chauffeur de l'appli. S'il a des courses, sa fiche est seulement masquée
+   * (lien coupé, courses gardées et toujours comptées) ; sinon elle est effacée.
+   * Renvoie 'masque' ou 'efface'.
+   */
+  async supprimer(acces) {
+    const s = await fb.getDocs(fb.collection(fb.db, `chauffeurs/${acces}/courses`));
+    if (s.empty) await fb.deleteDoc(fb.doc(fb.db, 'chauffeurs', acces));
+    else await fb.setDoc(fb.doc(fb.db, 'chauffeurs', acces), { supprime: true, actif: false, supprimeLe: new Date().toISOString() }, { merge: true });
+    await chargerChauffeurs();
+    return s.empty ? 'efface' : 'masque';
+  },
+  async restaurer(acces) {
+    await fb.setDoc(fb.doc(fb.db, 'chauffeurs', acces), { supprime: false, actif: true }, { merge: true });
+    await chargerChauffeurs();
+  },
   lienDe(acces) {
     const [lien, code] = acces.split('-');
     return { url: `${location.origin}${location.pathname}#c=${lien}`, code };
@@ -212,7 +228,8 @@ const chemins = new Map(); // id → chemin de la collection dans la base partag
 function collectionPour(c) {
   if (session.role === 'chauffeur') return `chauffeurs/${session.acces}/courses`;
   const r = reglages();
-  const ch = session.chauffeurs.find((x) => x.nom === c.chauffeur && c.chauffeur !== r.frere);
+  const memes = session.chauffeurs.filter((x) => x.nom === c.chauffeur && c.chauffeur !== r.frere);
+  const ch = memes.find((x) => x.actif && !x.supprime) || memes[0];
   return ch ? `chauffeurs/${ch.acces}/courses` : `espaces/${session.uid}/courses`;
 }
 
