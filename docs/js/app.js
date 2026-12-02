@@ -49,7 +49,7 @@ function deriver(c, reg) {
     ? { montant: Number(c.approcheManuelle), note: 'saisi à la main' }
     : fraisApproche(c.dansPeriph, c.kmCentre);
   const m = montantChauffeur({ heure: c.heure, kmCourse: kmC, approche: fa.montant, dpr: c.dpr });
-  const estFrere = !estChauffeur() && (!c.chauffeur || c.chauffeur === reg.frere);
+  const estFrere = !estChauffeur() && (c._frere != null ? c._frere : (!c.chauffeur || c.chauffeur === reg.frere));
   return {
     creneau: creneau(c.heure),
     kmCourseRetenus: kmC,
@@ -242,7 +242,7 @@ function champsHtml(c, reg) {
 function resultatHtml(c, reg) {
   if (c.kmCalcules == null) return `<div class="card"><div class="sm">Km pas encore calculés.</div></div>`;
   const d = deriver(c, reg);
-  const estFrere = !estChauffeur() && (!c.chauffeur || c.chauffeur === reg.frere);
+  const estFrere = !estChauffeur() && (c._frere != null ? c._frere : (!c.chauffeur || c.chauffeur === reg.frere));
   return `<div class="card"><h2>Calcul</h2>
     <div class="kv"><span>Km de course${c.kmConfirmes != null && c.kmConfirmes !== '' ? ' (confirmés)' : ' (par la route)'}</span><span>${km(d.kmCourseRetenus)}</span></div>
     ${c.kmIndicatif ? `<div class="kv"><span>Km indiqués par l'assisteur</span><span>${km(c.kmIndicatif)}</span></div>` : ''}
@@ -352,7 +352,7 @@ async function ecranDetail() {
     </div>
     <div id="resultat">${resultatHtml(c, reg)}</div>
     <div class="card"><h2>Modifier</h2>${champsHtml(c, reg)}
-      <label class="f"><span>Frais d'approche (laisser vide = automatique)</span><input name="approcheManuelle" inputmode="decimal" value="${esc(c.approcheManuelle ?? '')}"></label>
+      ${estChauffeur() ? '' : `<label class="f"><span>Frais d'approche (laisser vide = automatique)</span><input name="approcheManuelle" inputmode="decimal" value="${esc(c.approcheManuelle ?? '')}"></label>`}
       <div id="msg"></div>
       <button class="btn sec" id="modifier">Enregistrer les modifications</button></div>
     <div class="card"><h2>Historique</h2>${(c.historique || []).slice().reverse().map((h) => `
@@ -387,7 +387,8 @@ async function ecranDetail() {
   $('#modifier').onclick = async () => {
     const copie = { ...c };
     lireChamps(copie);
-    if (copie.approcheManuelle === '') copie.approcheManuelle = null;
+    if (!vue.querySelector('[name=approcheManuelle]')) copie.approcheManuelle = c.approcheManuelle; // réservé au superviseur
+    else if (copie.approcheManuelle === '') copie.approcheManuelle = null;
     else copie.approcheManuelle = Number(String(copie.approcheManuelle).replace(',', '.'));
     const nouv = {};
     for (const k of ['date', 'heure', 'depart', 'arrivee', 'ref', 'assisteur', 'chauffeur', 'passagers', 'approcheManuelle']) {

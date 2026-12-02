@@ -211,7 +211,18 @@ export const courses = {
     const res = [];
     await Promise.all(cols.map(async (col) => {
       const s = await fb.getDocs(fb.collection(fb.db, col));
-      s.forEach((d) => { chemins.set(d.id, col); res.push(d.data()); });
+      // Le dossier fait foi (pas le nom écrit dans la course) : une course rangée chez un chauffeur
+      // ne peut jamais compter dans les IK du frère, quel que soit le nom saisi.
+      const ch = session.chauffeurs.find((x) => col === `chauffeurs/${x.acces}/courses`);
+      s.forEach((d) => {
+        chemins.set(d.id, col);
+        const c = d.data();
+        if (session.role === 'superviseur') {
+          c._frere = col.startsWith('espaces/');
+          if (ch) c.chauffeur = ch.nom;
+        }
+        res.push(c);
+      });
     }));
     return res;
   },
@@ -221,7 +232,14 @@ export const courses = {
     const col = chemins.get(id);
     if (!col) return null;
     const d = await fb.getDoc(fb.doc(fb.db, col, id));
-    return d.exists() ? d.data() : null;
+    if (!d.exists()) return null;
+    const c = d.data();
+    if (session.role === 'superviseur') {
+      c._frere = col.startsWith('espaces/');
+      const ch = session.chauffeurs.find((x) => col === `chauffeurs/${x.acces}/courses`);
+      if (ch) c.chauffeur = ch.nom;
+    }
+    return c;
   },
   async ecrire(c) {
     if (session.role === 'local') return tx('readwrite', (s) => s.put(c));

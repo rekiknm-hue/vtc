@@ -32,12 +32,23 @@ service cloud.firestore {
       allow delete: if superviseur() && resource.data.owner == request.auth.uid;
 
       match /courses/{id} {
-        allow read: if connecte() && (
-          fiche().owner == request.auth.uid
-          || fiche().actif == true);
-        allow create, update: if connecte()
-          && request.resource.data.owner == fiche().owner
-          && (fiche().owner == request.auth.uid || fiche().actif == true);
+        function proprio() { return fiche().owner == request.auth.uid; }
+        function actif() { return fiche().actif == true; }
+        function nouv() { return request.resource.data; }
+        function hist(m) { return m.get('historique', []); }
+        allow read: if connecte() && (proprio() || actif());
+        // Le chauffeur ne peut écrire qu'à son nom, ne fixe jamais les frais d'approche
+        // et ne peut pas effacer l'historique (il ne peut qu'y ajouter).
+        allow create: if connecte() && nouv().owner == fiche().owner
+          && (proprio() || (actif()
+            && nouv().get('chauffeur', '') == fiche().nom
+            && nouv().get('approcheManuelle', null) == null));
+        allow update: if connecte() && nouv().owner == fiche().owner
+          && (proprio() || (actif()
+            && nouv().get('chauffeur', '') == fiche().nom
+            && nouv().get('approcheManuelle', null) == resource.data.get('approcheManuelle', null)
+            && hist(nouv()).size() >= hist(resource.data).size()
+            && hist(nouv()).hasAll(hist(resource.data))));
         // rien ne s'efface : seul le superviseur peut déplacer une course (changement de chauffeur)
         allow delete: if superviseur() && fiche().owner == request.auth.uid;
       }
