@@ -2,7 +2,14 @@
 // Ces valeurs ne sont pas secrètes : elles identifient le projet. Les données sont protégées
 // par les règles d'accès (fichier firestore.rules à la racine du dépôt).
 // null = mode « téléphone seul » (données gardées dans le téléphone, sans compte).
-export const FIREBASE = null;
+export const FIREBASE = {
+  apiKey: 'AIzaSyCxjVcAIu7aGsno_KYl2S_n2NRg59BrZ_o',
+  authDomain: 'releves-courses.firebaseapp.com',
+  projectId: 'releves-courses',
+  storageBucket: 'releves-courses.firebasestorage.app',
+  messagingSenderId: '936945212453',
+  appId: '1:936945212453:web:e937ddc10b9c3845c833cc',
+};
 
 // Tests locaux uniquement : émulateur Firebase (jamais activé en ligne).
 export const EMULATEUR = new URLSearchParams(location.search).has('emulateur');
