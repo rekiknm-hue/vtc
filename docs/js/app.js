@@ -28,7 +28,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
-const VERSION = '3.4';
+const VERSION = '3.5';
 const SEUIL = 90; // px de glissement pour supprimer
 // Glisser une course : la supprime ; dans la liste des supprimées, la restaure.
 function activerGlissement(liste, restaurer = false) {
@@ -579,6 +579,10 @@ function ecranChauffeurs() {
     return;
   }
   const tous = gestionChauffeurs.liste();
+  if (!etat.recapMois) etat.recapMois = etat.mois; // mois des récaps : celui affiché dans Courses, modifiable avec ‹ ›
+  const [ra, rm] = etat.recapMois.split('-').map(Number);
+  const libRecap = new Date(ra, rm - 1, 1).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+  const libRecapCourt = new Date(ra, rm - 1, 1).toLocaleDateString('fr-FR', { month: 'long' });
   const suppr = tous.filter((x) => x.supprime);
   const l = (etat.voirChSuppr ? suppr : tous.filter((x) => !x.supprime)).sort((a, b) => (b.actif - a.actif) || a.nom.localeCompare(b.nom, 'fr'));
   const sousTitre = (ch) => {
@@ -603,7 +607,8 @@ function ecranChauffeurs() {
       <div class="g2" style="grid-template-columns:1fr auto"><input id="nouveauCh" placeholder="Prénom (ou prénom et nom)" autocapitalize="words">
       <button class="btn" id="ajoutCh" style="width:auto;padding:0 18px">Ajouter</button></div>
       <div class="xs" style="margin-top:8px">Chaque chauffeur reçoit un lien et un code. Il ne voit que ses courses et ce qui lui est dû.</div></div>
-    ${l.length ? '' : '<div class="vide">Aucun chauffeur pour l\'instant.</div>'}
+    ${l.length ? `<div class="mois" style="margin-top:4px"><button data-recapdec="-1" aria-label="Mois précédent">‹</button><b>Récaps · ${esc(libRecap)}</b><button data-recapdec="1" aria-label="Mois suivant">›</button></div>`
+    : '<div class="vide">Aucun chauffeur pour l\'instant.</div>'}
     ${l.map((ch) => `<div class="card ch${ch.actif ? '' : ' inactif'}">
       <button class="poubelle" data-suppr="${esc(ch.acces)}" aria-label="Supprimer ${esc(ch.nom)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></svg></button>
       <button class="ch-tete" data-fiche="${esc(ch.acces)}">
@@ -611,8 +616,9 @@ function ecranChauffeurs() {
         <span class="grow"><b>${esc(ch.nom)}</b><span class="xs">${sousTitre(ch)}</span></span>
         <span>${ch.actif ? (ch.siret && !ch.siretVerifie ? '<span class="pill p-todo">SIRET ?</span>' : '') : '<span class="pill p-ann">désactivé</span>'}</span>
       </button>
+      <div class="ch-actions"><button class="btn" data-recap="${esc(ch.acces)}">Envoyer le récap de ${esc(libRecapCourt)}</button></div>
       <div class="ch-actions">
-        ${ch.actif ? `<button class="btn" data-lien="${esc(ch.acces)}">Envoyer le lien</button>` : ''}
+        ${ch.actif ? `<button class="btn sec" data-lien="${esc(ch.acces)}">Envoyer le lien</button>` : ''}
         <button class="btn ${ch.actif ? 'warn' : 'sec'}" data-actif="${esc(ch.acces)}" data-v="${ch.actif ? '0' : '1'}">${ch.actif ? 'Désactiver' : 'Réactiver'}</button>
       </div></div>`).join('')}
     ${suppr.length ? `<button class="btn lien" id="voirChSuppr">Voir les chauffeurs supprimés (${suppr.length})</button>` : ''}`;
@@ -638,6 +644,17 @@ function ecranChauffeurs() {
     } catch (e) { toast('Erreur : ' + e.message); }
   };
   vue.querySelectorAll('[data-lien]').forEach((b) => b.onclick = () => envoyerLien(b.dataset.lien));
+  vue.querySelectorAll('[data-recap]').forEach((b) => b.onclick = async () => {
+    const ch = tous.find((x) => x.acces === b.dataset.recap);
+    const txt = b.textContent; b.disabled = true; b.textContent = 'Préparation du PDF…';
+    try { await envoyerRecap(ch, etat.recapMois); } catch (e) { toast('Récap impossible : ' + e.message); }
+    finally { b.disabled = false; b.textContent = txt; }
+  });
+  vue.querySelectorAll('[data-recapdec]').forEach((b) => b.onclick = () => {
+    const [a, m] = etat.recapMois.split('-').map(Number);
+    const d = new Date(a, m - 1 + Number(b.dataset.recapdec), 1);
+    etat.recapMois = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; rendre();
+  });
   vue.querySelectorAll('[data-fiche]').forEach((b) => b.onclick = () => aller('ficheChauffeur', { acces: b.dataset.fiche }));
   vue.querySelectorAll('[data-actif]').forEach((b) => b.onclick = async () => {
     const activer = b.dataset.v === '1';
