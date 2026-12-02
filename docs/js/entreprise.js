@@ -53,3 +53,27 @@ export async function verifierSiret(siret) {
     dateCreation: etab.date_creation || e.date_creation || '',
   };
 }
+
+/**
+ * Recherche de sociétés dans l'annuaire public, par nom, SIREN ou SIRET.
+ * Renvoie jusqu'à 8 propositions [{ nom, siret, adresse, actif, activite, dateCreation }].
+ */
+export async function rechercherEntreprises(q) {
+  const texte = String(q || '').trim();
+  const chiffres = chiffresSiret(texte);
+  const parNumero = /^[\d\s]+$/.test(texte) && (chiffres.length === 9 || chiffres.length === 14);
+  const r = await fetch(`https://recherche-entreprises.api.gouv.fr/search?q=${encodeURIComponent(parNumero ? chiffres : texte)}&page=1&per_page=8`);
+  if (!r.ok) throw new Error(`annuaire indisponible (HTTP ${r.status})`);
+  const j = await r.json();
+  return (j.results || []).map((e) => {
+    const etab = (parNumero && chiffres.length === 14 && (e.matching_etablissements || []).find((x) => x.siret === chiffres)) || e.siege || {};
+    return {
+      nom: e.nom_complet || e.nom_raison_sociale || '',
+      siret: etab.siret || '',
+      adresse: etab.adresse || '',
+      actif: (etab.etat_administratif || e.etat_administratif) === 'A',
+      activite: etab.activite_principale || e.activite_principale || '',
+      dateCreation: etab.date_creation || e.date_creation || '',
+    };
+  }).filter((x) => x.siret);
+}

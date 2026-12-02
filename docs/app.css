@@ -105,3 +105,12 @@ details.card summary{cursor:pointer;list-style:none}
 .tbl tr.actuelle td{font-weight:700;color:var(--blue)}
 .sig{display:block;width:100%;background:#fff;border:1.5px dashed #c7cfdd;border-radius:12px;touch-action:none;cursor:crosshair}
 .sig-lib{display:block;font-size:13px;font-weight:600;color:var(--mut);margin:0 0 4px}
+.champ-loupe{position:relative;display:block}
+.champ-loupe input{padding-right:54px}
+.loupe{position:absolute;right:4px;top:4px;bottom:4px;width:46px;border:0;border-radius:9px;background:var(--blue);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.loupe svg{width:20px;height:20px}.loupe:disabled{opacity:.5}
+.liste-ent{border:1px solid #d6dae2;border-radius:12px;background:#fff;margin:-6px 0 12px;max-height:320px;overflow:auto}
+.liste-ent .ent{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid #f0f1f5;background:none;padding:10px 12px;font:inherit;color:inherit;cursor:pointer}
+.liste-ent .ent:last-child{border-bottom:0}.liste-ent .ent b{display:block;font-size:15px}.liste-ent .ent .xs{display:block}
+.g2>label.f{display:flex;flex-direction:column;justify-content:flex-end}
+.g2>label.f>span{flex:1}

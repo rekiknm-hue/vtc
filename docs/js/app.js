@@ -2,7 +2,7 @@
 import { analyser } from './parse.js';
 import { creneau, fraisApproche, montantChauffeur, kmIk, kmCourseRetenus, kmArrondi, volOiseau } from './calc.js';
 import { geocoder, distanceRoute } from './geo.js';
-import { siretValide, chiffresSiret, formaterImmat, verifierSiret } from './entreprise.js';
+import { siretValide, chiffresSiret, formaterImmat, rechercherEntreprises } from './entreprise.js';
 import { importerUber, releve, periodeMois, periodeAnnee, decaler } from './ik.js';
 import { courses, reglages, enregistrerReglages, nouvelId, session, partage, demarrer, connexion, motDePasseOublie, deconnexion, ouvrirChauffeur, chauffeurs as gestionChauffeurs, ik as donneesIk, oublierLien } from './store.js';
 
@@ -28,7 +28,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
-const VERSION = '2.6';
+const VERSION = '2.9';
 const SEUIL = 90; // px de glissement pour supprimer
 // Glisser une course : la supprime ; dans la liste des supprimées, la restaure.
 function activerGlissement(liste, restaurer = false) {
@@ -676,24 +676,27 @@ function ecranCompte() {
   if (estChauffeur()) return ecranCompteChauffeur();
   vue.innerHTML = `
     ${partage ? `<div class="card"><h2>Connexion</h2><div class="kv"><span>Compte</span><span>${esc(session.email)}</span></div></div>` : ''}
-    <div class="card"><h2>Mes infos (IK)</h2>
+    <div class="sm" style="margin:4px 4px 8px">Fiche superviseur : ces informations figurent sur le PDF des IK.</div>
+    <div class="card"><h2>Identité</h2>
+      <label class="f"><span>Nom et prénom</span><input id="rvNom" value="${esc(rv.nom)}" autocapitalize="words" placeholder="ex. Rekik Merwan"></label>
       <label class="f"><span>Adresse du domicile (départ et retour des missions)</span><input id="dom" value="${esc(reg.domicile ? reg.domicile.adresse : '')}" placeholder="n°, rue, code postal, ville"></label>
       ${reg.domicile && reg.domicile.label ? `<div class="lbl">Trouvé : ${esc(reg.domicile.label)}</div>` : ''}
-      <label class="f"><span>Nom affiché pour tes courses</span><input id="frere" value="${esc(reg.frere)}"></label></div>
-    <div class="card"><h2>Fiche superviseur</h2>
-      <div class="xs" style="margin:-2px 0 10px">Ta société et ton véhicule : ils apparaissent en en-tête du PDF des IK.</div>
-      <label class="f"><span>Nom et prénom</span><input id="rvNom" value="${esc(rv.nom)}" autocapitalize="words"></label>
-      <div class="g2"><label class="f"><span>Société</span><input id="rvSoc" value="${esc(rv.societe)}"></label>
-      <label class="f"><span>SIRET</span><input id="rvSiret" inputmode="numeric" value="${esc(rv.siret)}"></label></div>
+      <label class="f"><span>Nom affiché pour tes courses dans la liste</span><input id="frere" value="${esc(reg.frere)}"></label></div>
+    <div class="card"><h2>Société</h2>
+      ${champSociete('rv', rv.siret)}
       <div id="rvResSiret">${rv.siretVerif ? resultatSiret(rv.siretVerif, rv.siret) : ''}</div>
-      <button class="btn sec" id="rvVerifSiret" style="margin-bottom:12px">Vérifier le SIRET</button>
-      <label class="f"><span>Véhicule (marque et modèle, carte grise D.1 / D.3)</span><input id="rvModele" value="${esc(rv.modele)}" placeholder="ex. Toyota Auris hybride"></label>
+      <label class="f"><span>Nom de la société</span><input id="rvSoc" value="${esc(rv.societe)}"></label>
+      <label class="f"><span>Adresse de la société</span><input id="rvAdrSoc" value="${esc(rv.adresseSociete || '')}"></label></div>
+    <div class="card"><h2>Véhicule</h2>
       <div class="g2"><label class="f"><span>Immatriculation</span><input id="rvImmat" value="${esc(rv.immat)}" autocapitalize="characters" placeholder="AB-123-CD"></label>
-      <label class="f"><span>Puissance fiscale (CV, carte grise P.6)</span><input id="rvCv" inputmode="numeric" value="${esc(rv.cv)}"></label></div>
-      <div class="f"><span class="sig-lib">Signature (dessine-la avec le doigt)</span>
-        <canvas id="sig" class="sig" aria-label="Zone de signature"></canvas>
-        <div class="row" style="margin-top:6px"><span class="xs" id="sigEtat">${rv.signature ? 'Signature enregistrée. Elle est reportée sur le PDF.' : 'Pas encore de signature.'}</span>
-        <button class="btn lien" id="sigEffacer" style="width:auto;min-height:36px;padding:4px 8px">Effacer</button></div></div></div>
+      <label class="f"><span>Puissance (CV)</span><input id="rvCv" inputmode="numeric" value="${esc(rv.cv)}"></label></div>
+      <label class="f"><span>Marque et modèle</span><input id="rvModele" value="${esc(rv.modele)}" placeholder="ex. Toyota Auris hybride"></label>
+      <div class="xs">Sur la carte grise : marque D.1, modèle D.3, puissance fiscale P.6.</div></div>
+    <div class="card"><h2>Signature</h2>
+      <div class="xs" style="margin:-2px 0 8px">Dessine-la avec le doigt : elle est reportée en bas du PDF des IK.</div>
+      <canvas id="sig" class="sig" aria-label="Zone de signature"></canvas>
+      <div class="row" style="margin-top:6px"><span class="xs" id="sigEtat">${rv.signature ? 'Signature enregistrée.' : 'Pas encore de signature.'}</span>
+      <button class="btn lien" id="sigEffacer" style="width:auto;min-height:36px;padding:4px 8px">Effacer</button></div></div>
     <div class="card"><h2>Frais d'approche des chauffeurs</h2>
       <label class="f"><span>Point « Nantes centre »</span><input id="centre" value="${esc(reg.centre.adresse)}"></label>
       ${reg.centre.label ? `<div class="lbl">Trouvé : ${esc(reg.centre.label)}</div>` : ''}
@@ -713,19 +716,7 @@ function ecranCompte() {
   if (partage) $('#deco').onclick = () => confirm('Se déconnecter ?') && deconnexion();
   const sig = padSignature($('#sig'), rv.signature || '');
   let verifSiret = rv.siretVerif || null;
-  $('#rvVerifSiret').onclick = async () => {
-    const s = chiffresSiret($('#rvSiret').value);
-    if (!siretValide(s)) { $('#rvResSiret').innerHTML = '<div class="alerte erreur">Numéro invalide : la clé de contrôle ne correspond pas (faute de frappe ?).</div>'; return; }
-    const b = $('#rvVerifSiret'); b.disabled = true; b.textContent = 'Vérification…';
-    try {
-      const r = await verifierSiret(s);
-      verifSiret = { ...r, le: new Date().toISOString(), siret: s };
-      $('#rvResSiret').innerHTML = resultatSiret(verifSiret, s);
-      if (r.trouve && !$('#rvSoc').value.trim()) $('#rvSoc').value = r.nom;
-    } catch (e) {
-      $('#rvResSiret').innerHTML = `<div class="alerte">Numéro valide, mais l'annuaire des entreprises ne répond pas (${esc(e.message)}). Réessaie plus tard.</div>`;
-    } finally { b.disabled = false; b.textContent = 'Vérifier le SIRET'; }
-  };
+  brancherRechercheSociete('rv', { societe: $('#rvSoc'), adresse: $('#rvAdrSoc'), res: $('#rvResSiret') }, (v) => { verifSiret = v; });
   $('#sigEffacer').onclick = () => { sig.effacer(); $('#sigEtat').textContent = 'Signature effacée : appuie sur Enregistrer pour valider.'; };
   $('#sig').addEventListener('pointerup', () => { $('#sigEtat').textContent = 'Appuie sur Enregistrer pour garder cette signature.'; });
   $('#enreg').onclick = async () => {
@@ -739,7 +730,7 @@ function ecranCompte() {
     const im = formaterImmat($('#rvImmat').value);
     if (siret && !siretValide(siret)) { $('#msg').innerHTML = '<div class="alerte erreur">SIRET invalide (clé de contrôle).</div>'; return; }
     if ($('#rvImmat').value.trim() && !im.ok) { $('#msg').innerHTML = '<div class="alerte erreur">Immatriculation non reconnue (format AB-123-CD).</div>'; return; }
-    r.releve = { nom: $('#rvNom').value.trim(), societe: $('#rvSoc').value.trim(), siret, modele: $('#rvModele').value.trim(), immat: im.ok ? im.texte : '', cv: $('#rvCv').value.trim(), signature: sig.valeur(),
+    r.releve = { nom: $('#rvNom').value.trim(), societe: $('#rvSoc').value.trim(), siret, modele: $('#rvModele').value.trim(), immat: im.ok ? im.texte : '', cv: $('#rvCv').value.trim(), signature: sig.valeur(), adresseSociete: $('#rvAdrSoc').value.trim(),
       siretVerifie: !!(verifSiret && verifSiret.trouve && verifSiret.siret === siret && verifSiret.actif), siretVerif: verifSiret && verifSiret.siret === siret ? verifSiret : null };
     try {
       if (adr && (!r.domicile || r.domicile.adresse !== adr || r.domicile.lat == null)) {
@@ -838,33 +829,21 @@ function ecranFicheChauffeur() {
       <label class="f"><span>Téléphone</span><input id="fTel" type="tel" value="${esc(ch.telephone ?? '')}"></label>
       <div class="xs">Nom affiché dans l'appli : prénom + nom.</div></div>
     <div class="card"><h2>Véhicule</h2>
-      <label class="f"><span>Immatriculation</span><input id="fImmat" value="${esc(v.immat ?? '')}" autocapitalize="characters" placeholder="AB-123-CD"></label>
-      <div class="g2"><label class="f"><span>Marque et modèle (carte grise D.1 / D.3)</span><input id="fModele" value="${esc(v.modele ?? '')}"></label>
-      <label class="f"><span>Puissance fiscale (P.6, en CV)</span><input id="fCv" inputmode="numeric" value="${esc(v.cv ?? '')}"></label></div>
+      <div class="g2"><label class="f"><span>Immatriculation</span><input id="fImmat" value="${esc(v.immat ?? '')}" autocapitalize="characters" placeholder="AB-123-CD"></label>
+      <label class="f"><span>Puissance (CV)</span><input id="fCv" inputmode="numeric" value="${esc(v.cv ?? '')}"></label></div>
+      <label class="f"><span>Marque et modèle</span><input id="fModele" value="${esc(v.modele ?? '')}"></label>
       <label class="f"><span>Énergie</span><select id="fEnergie">${['', 'Hybride', 'Essence', 'Diesel', 'Électrique', 'GPL'].map((e) => `<option${e === (v.energie || '') ? ' selected' : ''}>${e}</option>`).join('')}</select></label>
-      <div class="xs">Le modèle et la puissance ne peuvent pas être retrouvés gratuitement à partir de la plaque : ils se lisent sur la carte grise.</div></div>
+      <div class="xs">Sur la carte grise : marque D.1, modèle D.3, puissance fiscale P.6 (pas de recherche gratuite par plaque).</div></div>
     <div class="card"><h2>Société</h2>
-      <label class="f"><span>Nom de la société</span><input id="fSociete" value="${esc(so.nom ?? '')}"></label>
-      <label class="f"><span>SIRET (14 chiffres)</span><input id="fSiret" inputmode="numeric" value="${esc(so.siret ?? '')}"></label>
+      ${champSociete('f', so.siret ?? '')}
       <div id="resSiret">${verif ? resultatSiret(verif, so.siret) : ''}</div>
-      <button class="btn sec" id="verifSiret">Vérifier le SIRET</button></div>
+      <label class="f"><span>Nom de la société</span><input id="fSociete" value="${esc(so.nom ?? '')}"></label>
+      <label class="f"><span>Adresse de la société</span><input id="fAdrSoc" value="${esc(so.adresse ?? '')}"></label></div>
     <div id="msg"></div>
     <button class="btn" id="enregFiche">Enregistrer la fiche</button>`;
 
   let derniere = verif || null;
-  $('#verifSiret').onclick = async () => {
-    const s = chiffresSiret($('#fSiret').value);
-    if (!siretValide(s)) { $('#resSiret').innerHTML = '<div class="alerte erreur">Numéro invalide : la clé de contrôle ne correspond pas (faute de frappe ?).</div>'; return; }
-    $('#verifSiret').disabled = true; $('#verifSiret').textContent = 'Vérification…';
-    try {
-      const r = await verifierSiret(s);
-      derniere = { ...r, le: new Date().toISOString(), siret: s };
-      $('#resSiret').innerHTML = resultatSiret(derniere, s);
-      if (r.trouve && !$('#fSociete').value.trim()) $('#fSociete').value = r.nom;
-    } catch (e) {
-      $('#resSiret').innerHTML = `<div class="alerte">Numéro valide, mais l'annuaire des entreprises ne répond pas (${esc(e.message)}). Réessaie plus tard.</div>`;
-    } finally { $('#verifSiret').disabled = false; $('#verifSiret').textContent = 'Vérifier le SIRET'; }
-  };
+  brancherRechercheSociete('f', { societe: $('#fSociete'), adresse: $('#fAdrSoc'), res: $('#resSiret') }, (v) => { derniere = v; });
   $('#enregFiche').onclick = async () => {
     const prenom = $('#fPrenom').value.trim(), nomFamille = $('#fNom').value.trim();
     if (!prenom) return toast('Le prénom est obligatoire.');
@@ -877,7 +856,7 @@ function ecranFicheChauffeur() {
     const champs = {
       nom, prenom, nomFamille, telephone: $('#fTel').value.trim(),
       vehicule: { immat: im.texte, modele: $('#fModele').value.trim(), cv: $('#fCv').value.trim(), energie: $('#fEnergie').value },
-      societe: { nom: $('#fSociete').value.trim(), siret },
+      societe: { nom: $('#fSociete').value.trim(), siret, adresse: $('#fAdrSoc').value.trim() },
       siretVerifie: !!(derniere && derniere.trouve && derniere.siret === siret && derniere.actif),
       siretVerif: derniere && derniere.siret === siret ? derniere : null,
     };
@@ -887,6 +866,49 @@ function ecranFicheChauffeur() {
       aller('chauffeurs');
     } catch (e) { $('#msg').innerHTML = `<div class="alerte erreur">${esc(e.message)}</div>`; }
   };
+}
+
+/** Champ SIRET avec loupe : on tape un SIRET (ou un nom de société) puis on cherche dans l'annuaire. */
+function champSociete(prefixe, siret) {
+  return `<label class="f"><span>SIRET ou nom de la société, puis la loupe</span>
+    <span class="champ-loupe"><input id="${prefixe}Siret" value="${esc(String(siret || '').replace(/^(\d{3})(\d{3})(\d{3})(\d{5})$/, '$1 $2 $3 $4'))}" autocomplete="off" enterkeyhint="search" placeholder="ex. 732 829 320 00074 ou nom">
+    <button type="button" class="loupe" id="${prefixe}Loupe" aria-label="Rechercher la société"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg></button></span></label>
+    <div id="${prefixe}Liste" class="liste-ent" hidden></div>`;
+}
+
+/** Recherche dans l'annuaire public et remplit société, SIRET et adresse au choix d'une ligne. */
+function brancherRechercheSociete(prefixe, champs, surChoix) {
+  const siret = $(`#${prefixe}Siret`), loupe = $(`#${prefixe}Loupe`), liste = $(`#${prefixe}Liste`);
+  const choisir = (e) => {
+    const v = { trouve: true, nom: e.nom, adresse: e.adresse, actif: e.actif, activite: e.activite, dateCreation: e.dateCreation, le: new Date().toISOString(), siret: e.siret };
+    siret.value = e.siret.replace(/(\d{3})(\d{3})(\d{3})(\d{5})/, '$1 $2 $3 $4');
+    champs.societe.value = e.nom; champs.adresse.value = e.adresse;
+    champs.res.innerHTML = resultatSiret(v, e.siret);
+    liste.hidden = true; liste.innerHTML = '';
+    surChoix(v);
+  };
+  const chercher = async () => {
+    const q = siret.value.trim() || champs.societe.value.trim();
+    if (q.length < 3) return toast('Tape un SIRET ou au moins 3 lettres du nom de la société.');
+    const d = chiffresSiret(q);
+    if (/^[\d\s]+$/.test(q) && d.length === 14 && !siretValide(d)) {
+      champs.res.innerHTML = '<div class="alerte erreur">Numéro invalide : la clé de contrôle ne correspond pas (faute de frappe ?).</div>'; return;
+    }
+    loupe.disabled = true; liste.hidden = false; liste.innerHTML = '<div class="xs" style="padding:12px">Recherche dans l\'annuaire des entreprises…</div>';
+    try {
+      const res = await rechercherEntreprises(q);
+      if (!res.length) { liste.innerHTML = '<div class="xs" style="padding:12px">Aucune société trouvée. Vérifie le numéro ou essaie avec le nom.</div>'; return; }
+      if (res.length === 1 && d.length === 14 && res[0].siret === d) return choisir(res[0]); // SIRET exact : rempli directement
+      liste.innerHTML = res.map((e, i) => `<button type="button" class="ent" data-i="${i}"><b>${esc(e.nom)}</b>
+        <span class="xs">${esc(e.siret.replace(/(\d{3})(\d{3})(\d{3})(\d{5})/, '$1 $2 $3 $4'))} · ${esc(e.adresse)}</span>
+        ${e.actif ? '' : '<span class="pill p-todo">fermée</span>'}</button>`).join('');
+      liste.querySelectorAll('[data-i]').forEach((b) => b.onclick = () => choisir(res[Number(b.dataset.i)]));
+    } catch (e) {
+      liste.innerHTML = `<div class="alerte" style="margin:8px">L'annuaire des entreprises ne répond pas (${esc(e.message)}). Réessaie plus tard.</div>`;
+    } finally { loupe.disabled = false; }
+  };
+  loupe.onclick = chercher;
+  siret.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); chercher(); } });
 }
 
 function resultatSiret(r, siret) {
@@ -1024,7 +1046,7 @@ async function ecranIk() {
         periode: { libelle: p.libelle, du: jfr(p.debut), au: jfr(p.fin) }, edite: new Date().toLocaleDateString('fr-FR'),
         signature: rv.signature || '',
         faitA: villeDomicile(reg), faitLe: new Date().toLocaleDateString('fr-FR'),
-        beneficiaire: { nom: rv.nom || (reg.frere && reg.frere !== 'Moi' ? reg.frere : ''), societe: rv.societe, siret: rv.siret ? rv.siret.replace(/(\d{3})(\d{3})(\d{3})(\d{5})/, '$1 $2 $3 $4') : '' },
+        beneficiaire: { nom: rv.nom || (reg.frere && reg.frere !== 'Moi' ? reg.frere : ''), societe: rv.societe, adresse: rv.adresseSociete || '', siret: rv.siret ? rv.siret.replace(/(\d{3})(\d{3})(\d{3})(\d{5})/, '$1 $2 $3 $4') : '' },
         vehicule: { modele: rv.modele, immat: rv.immat, cv: rv.cv },
         compteur: r.compteur,
         chiffres: { total: km(r.total), ik: eur(r.ikPeriode), cumul: km(r.cumulKm), cumulAu: dateFr(p.fin) },

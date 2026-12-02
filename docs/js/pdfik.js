@@ -54,7 +54,7 @@ export async function pdfReleve(d) {
     }
   };
   const demi = (L - 6) / 2;
-  boite(G, demi, 'Bénéficiaire', [['Nom', d.beneficiaire.nom], ['Société', d.beneficiaire.societe], ['SIRET', d.beneficiaire.siret]]);
+  boite(G, demi, 'Bénéficiaire', [['Nom', d.beneficiaire.nom], ['Société', d.beneficiaire.societe], ['SIRET', d.beneficiaire.siret], ['Adresse', d.beneficiaire.adresse]]);
   const cpt = d.compteur;
   boite(G + demi + 6, demi, 'Véhicule', [['Modèle', d.vehicule.modele], ['Immatriculation', d.vehicule.immat], ['Puissance fiscale', d.vehicule.cv ? `${d.vehicule.cv} CV` : ''],
     ['Compteur', cpt ? `${cpt.debut.toLocaleString('fr-FR')} > ${cpt.fin.toLocaleString('fr-FR')} km` : '']]);
