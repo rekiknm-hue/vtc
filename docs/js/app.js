@@ -28,7 +28,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
-const VERSION = '1.7';
+const VERSION = '1.8';
 const SEUIL = 90; // px de glissement pour supprimer
 // Glisser une course : la supprime ; dans la liste des supprimées, la restaure.
 function activerGlissement(liste, restaurer = false) {
@@ -876,7 +876,7 @@ async function ecranIk() {
       ${r.kmBolt ? `<tr><td>—</td><td>Bolt (déclaré${p.type === 'semaine' ? ', part du mois' : ''})</td><td class="n">${km(r.kmBolt)}</td></tr>` : ''}
       </tbody></table>` : `<div class="sm">Rien sur cette période. Utilise ‹ › pour changer de mois.${missions.some((c) => !c._frere && c.statut !== 'annulee' && (c.date || '') >= p.debut && (c.date || '') <= p.fin) ? ' Les courses des chauffeurs ne comptent pas dans tes IK.' : ''}</div>`}
       <div class="xs" style="margin-top:8px">Méthode : chaque mission d'assistance compte domicile → prise en charge, la course, puis dépose → domicile (distances routières). Uber : km des courses terminées de l'export. Bolt : km déclarés.</div></div>
-    <div class="no-print"><button class="btn sec" id="csvIk">Exporter (tableur)</button><button class="btn" id="pdfIk">PDF / imprimer</button></div>`;
+    <div class="no-print"><button class="btn sec" id="csvIk">Exporter (tableur)</button><button class="btn" id="pdfIk">PDF</button></div>`;
 
   vue.querySelectorAll('[data-per]').forEach((b) => b.onclick = () => {
     periodeIk = b.dataset.per === 'mois' ? periodeMois(p.debut.slice(0, 7)) : periodeSemaine(p.type === 'mois' && p.cle === aujourdhui().slice(0, 7) ? aujourdhui() : p.debut);
@@ -905,7 +905,31 @@ async function ecranIk() {
       rendre();
     } catch (err) { toast('Import impossible : ' + err.message); }
   };
-  $('#pdfIk').onclick = () => window.print();
+  import('./pdfik.js').catch(() => {}); // préchargé : le partage doit suivre vite l'appui sur le bouton
+  $('#pdfIk').onclick = async () => {
+    const b = $('#pdfIk'); b.disabled = true; b.textContent = 'Préparation du PDF…';
+    try {
+      const { pdfReleve } = await import('./pdfik.js');
+      const lignes = [...r.missions.map((m) => ({ d: m.date, source: 'Assistance', trajet: `${m.ref ? m.ref + ' · ' : ''}${ville(m.depart)} → ${ville(m.arrivee)}`, k: m.km })),
+        ...r.uber.map((u) => ({ d: u.date, source: 'Uber', trajet: 'Total du jour (export Uber)', k: u.km }))]
+        .sort((x, y) => x.d.localeCompare(y.d))
+        .map((l) => ({ date: new Date(l.d + 'T12:00').toLocaleDateString('fr-FR'), source: l.source, trajet: l.trajet, km: km(l.k) }));
+      if (r.kmBolt) lignes.push({ date: '—', source: 'Bolt', trajet: `Km déclarés${p.type === 'semaine' ? ' (part du mois)' : ''}`, km: km(r.kmBolt) });
+      const resume = [['Km professionnels', km(r.total)], [`IK de la période (× ${String(TAUX_MENSUEL).replace('.', ',')} €/km)`, eur(r.ikPeriode)],
+        [`Missions d'assistance (${r.missions.length})`, km(r.kmAssistance)], [`Uber (${r.uber.length} jour${r.uber.length > 1 ? 's' : ''})`, km(r.kmUber)], ['Bolt', km(r.kmBolt)]];
+      if (r.compteur) resume.push(['Compteur : km roulés du mois', `${km(r.compteur.roules)} · ${r.compteur.partPro} % pro`]);
+      const blob = await pdfReleve({
+        entete: { titre: `Relevé kilométrique · ${reg.frere}`, sousTitre: `Période : ${p.libelle} · Véhicule 5 CV · édité le ${new Date().toLocaleDateString('fr-FR')}` },
+        resume,
+        annee: [[`Km cumulés ${an} au ${dateFr(p.fin)}`, km(r.cumulKm)], ['IK annuelles au barème 5 CV', eur(r.ikAnnuelleBareme)]],
+        lignes,
+        notes: [`Méthode : chaque mission d'assistance compte domicile → prise en charge, la course, puis dépose → domicile (distances routières, arrondies au km). Uber : km des courses terminées de l'export. Bolt : km déclarés.`,
+          `Chaque mois est calculé à ${String(TAUX_MENSUEL).replace('.', ',')} €/km (tranche au-delà de 20 000 km), puis régularisé en décembre sur le total réel.`],
+      });
+      await partager(`releve-ik-${p.cle}.pdf`, blob, 'application/pdf');
+    } catch (err) { toast('PDF impossible : ' + err.message); }
+    finally { b.disabled = false; b.textContent = 'PDF'; }
+  };
   $('#csvIk').onclick = () => {
     const num = (x) => String(x ?? '').replace('.', ',');
     const corps = [];
