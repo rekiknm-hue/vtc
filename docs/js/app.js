@@ -2,6 +2,7 @@
 import { analyser } from './parse.js';
 import { creneau, fraisApproche, montantChauffeur, kmIk, kmCourseRetenus, volOiseau } from './calc.js';
 import { geocoder, distanceRoute } from './geo.js';
+import { siretValide, chiffresSiret, formaterImmat, verifierSiret } from './entreprise.js';
 import { importerUber, releve, periodeMois, periodeSemaine, decaler, TAUX_MENSUEL } from './ik.js';
 import { courses, reglages, enregistrerReglages, nouvelId, session, partage, demarrer, connexion, motDePasseOublie, deconnexion, ouvrirChauffeur, chauffeurs as gestionChauffeurs, ik as donneesIk, oublierLien } from './store.js';
 
@@ -37,6 +38,7 @@ function aller(ecran, extra = {}) {
 
 document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => {
   etat.onglet = b.dataset.onglet;
+  etat.voirSupprimees = false;
   if (b.dataset.onglet === 'ik') periodeIk = periodeMois(etat.mois); // même mois que l'onglet Courses
   aller(b.dataset.onglet, { brouillon: null });
 }));
@@ -56,9 +58,9 @@ function deriver(c, reg) {
     kmCourseRetenus: kmC,
     approche: fa.montant,
     approcheNote: fa.note,
-    montant: c.statut === 'annulee' ? 0 : m.montant,
+    montant: c.statut === 'annulee' || c.supprimee ? 0 : m.montant,
     montantDetail: m.detail,
-    kmIk: estFrere && c.statut !== 'annulee' ? kmIk({ kmAller: c.kmAller, kmCourse: kmC, kmRetour: c.kmRetour, dpr: c.dpr }) : 0,
+    kmIk: estFrere && c.statut !== 'annulee' && !c.supprimee ? kmIk({ kmAller: c.kmAller, kmCourse: kmC, kmRetour: c.kmRetour, dpr: c.dpr }) : 0,
   };
 }
 
@@ -96,7 +98,9 @@ async function ecranCourses() {
   $('#action').innerHTML = '';
   const reg = reglages();
   const toutes = (await courses.tout()).sort((a, b) => (b.date + b.heure).localeCompare(a.date + a.heure));
-  const mois = toutes.filter((c) => (c.date || '').startsWith(etat.mois));
+  const duMois = toutes.filter((c) => (c.date || '').startsWith(etat.mois));
+  const nbSuppr = duMois.filter((c) => c.supprimee).length;
+  const mois = duMois.filter((c) => etat.voirSupprimees ? c.supprimee : !c.supprimee);
   const [a, m] = etat.mois.split('-').map(Number);
   const libMois = new Date(a, m - 1, 1).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
 
@@ -139,7 +143,7 @@ async function ecranCourses() {
         html += `<div class="jour">${esc(lib)}</div>`;
       }
       const d = deriver(c, reg);
-      const pill = c.statut === 'annulee' ? '<span class="pill p-ann">annulée</span>'
+      const pill = c.supprimee ? '<span class="pill p-ann">supprimée</span>' : c.statut === 'annulee' ? '<span class="pill p-ann">annulée</span>'
         : c.dpr ? '<span class="pill p-dpr">DPR</span>'
           : c.statut === 'confirmee' ? '<span class="pill p-ok">confirmée</span>' : '<span class="pill p-todo">à confirmer</span>';
       html += `<button class="it" data-detail="${esc(c.id)}">
@@ -150,8 +154,12 @@ async function ecranCourses() {
       </button>`;
     }
   }
+  if (!estChauffeur() && (nbSuppr || etat.voirSupprimees)) {
+    html += `<button class="btn lien" id="voirSuppr">${etat.voirSupprimees ? '‹ Revenir aux courses' : `Voir les courses supprimées (${nbSuppr})`}</button>`;
+  }
   html += `<button class="btn sec" data-export="csv" style="margin-top:16px">Exporter le mois (tableur)</button>`;
   vue.innerHTML = html;
+  if ($('#voirSuppr')) $('#voirSuppr').onclick = () => { etat.voirSupprimees = !etat.voirSupprimees; rendre(); };
 }
 
 function ville(adr) {
@@ -330,7 +338,7 @@ function rendreChampsSeuls(c) {
 
 // ---------- Détail : confirmer, DPR, modifier, historique ----------
 
-const LIB = { date: 'Date', heure: 'Heure', depart: 'Départ', arrivee: 'Arrivée', ref: 'N° de dossier', assisteur: 'Assisteur',
+const LIB = { supprimee: 'Supprimée', date: 'Date', heure: 'Heure', depart: 'Départ', arrivee: 'Arrivée', ref: 'N° de dossier', assisteur: 'Assisteur',
   chauffeur: 'Chauffeur', passagers: 'Passagers', kmConfirmes: 'Km confirmés', dpr: 'DPR', statut: 'Statut', approcheManuelle: "Frais d'approche" };
 
 async function ecranDetail() {
@@ -359,9 +367,13 @@ async function ecranDetail() {
     <div class="card"><h2>Historique</h2>${(c.historique || []).slice().reverse().map((h) => `
       <div class="hist"><b>${esc(LIB[h.champ] || h.champ)}</b> ${h.avant !== '' && h.avant != null ? `: ${esc(h.avant)} → ` : ': '}${esc(h.apres)}
       <div class="xs">${new Date(h.le).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })} · ${esc(h.par)}</div></div>`).join('')}</div>
+    ${c.supprimee ? '<div class="alerte">Course supprimée : elle n\'apparaît plus et ne compte plus, mais reste conservée (historique).</div>' : ''}
     ${c.statut === 'annulee'
     ? '<button class="btn sec" id="annuler" data-v="a_confirmer">Rétablir la course</button>'
-    : '<button class="btn warn" id="annuler" data-v="annulee">Annuler la course (doublon, erreur)</button>'}`;
+    : '<button class="btn warn" id="annuler" data-v="annulee">Annuler la course (client, assisteur)</button>'}
+    ${estChauffeur() ? '' : c.supprimee
+    ? '<button class="btn sec" id="supprimer" data-v="0" style="margin-top:10px">Restaurer la course</button>'
+    : '<button class="btn warn" id="supprimer" data-v="1" style="margin-top:10px;color:var(--red);border-color:var(--red)">Supprimer (doublon, brouillon, erreur)</button>'}`;
 
   let dpr = !!c.dpr;
   vue.querySelectorAll('[data-dpr]').forEach((b) => b.onclick = () => {
@@ -408,6 +420,13 @@ async function ecranDetail() {
     toast('Modifications enregistrées.');
     rendre();
   };
+  if ($('#supprimer')) $('#supprimer').onclick = async (e) => {
+    const sup = e.target.dataset.v === '1';
+    if (sup && !confirm('Supprimer cette course ? Elle disparaît des listes et des calculs. Elle reste conservée et peut être restaurée.')) return;
+    await sauver(c, { supprimee: sup });
+    toast(sup ? 'Course supprimée.' : 'Course restaurée.');
+    if (sup) { etat.onglet = 'courses'; aller('courses'); } else rendre();
+  };
   $('#annuler').onclick = async (e) => {
     const v = e.target.dataset.v;
     if (v === 'annulee' && !confirm('Annuler cette course ? Elle reste visible dans l\'historique.')) return;
@@ -442,7 +461,7 @@ function carteChauffeurs(reg) {
   const l = gestionChauffeurs.liste();
   return `<div class="card"><h2>Chauffeurs</h2>
     <div class="xs" style="margin-bottom:8px">Chaque chauffeur reçoit un lien et un code. Il ne voit que ses courses et ce qui lui est dû.</div>
-    ${l.map((ch) => `<div class="kv"><span>${esc(ch.nom)}${ch.actif ? '' : ' <span class="pill p-ann">désactivé</span>'}</span>
+    ${l.map((ch) => `<div class="kv"><span><button class="btn lien" style="display:inline;width:auto;min-height:36px;padding:4px 0;text-align:left" data-fiche="${esc(ch.acces)}">${esc(ch.nom)} ›</button>${ch.actif ? '' : ' <span class="pill p-ann">désactivé</span>'}${ch.siret && !ch.siretVerifie ? ' <span class="pill p-todo">SIRET ?</span>' : ''}</span>
       <span>${ch.actif ? `<button class="btn lien" style="display:inline;width:auto;min-height:36px;padding:4px 6px" data-lien="${esc(ch.acces)}">Envoyer le lien</button>` : ''}
       <button class="btn lien" style="display:inline;width:auto;min-height:36px;padding:4px 6px;color:${ch.actif ? 'var(--org)' : 'var(--blue)'}" data-actif="${esc(ch.acces)}" data-v="${ch.actif ? '0' : '1'}">${ch.actif ? 'Désactiver' : 'Réactiver'}</button></span></div>`).join('')}
     <div class="g2" style="margin-top:10px;grid-template-columns:1fr auto"><input id="nouveauCh" placeholder="Nom du chauffeur"><button class="btn" id="ajoutCh" style="width:auto;padding:0 16px">Ajouter</button></div></div>`;
@@ -503,6 +522,7 @@ function ecranReglages() {
       try { await gestionChauffeurs.creer(nom); toast(`${nom} ajouté. Envoie-lui son lien.`); rendre(); } catch (e) { toast('Erreur : ' + e.message); }
     };
     vue.querySelectorAll('[data-lien]').forEach((b) => b.onclick = () => envoyerLien(b.dataset.lien));
+    vue.querySelectorAll('[data-fiche]').forEach((b) => b.onclick = () => aller('ficheChauffeur', { acces: b.dataset.fiche }));
     vue.querySelectorAll('[data-actif]').forEach((b) => b.onclick = async () => {
       const activer = b.dataset.v === '1';
       if (!activer && !confirm('Désactiver ce lien ? Le chauffeur ne pourra plus saisir de courses. Ses courses restent visibles.')) return;
@@ -571,7 +591,7 @@ async function exporter(type) {
     reg.derniereSauvegarde = new Date().toISOString(); enregistrerReglages(reg);
     return;
   }
-  const mois = toutes.filter((c) => (c.date || '').startsWith(etat.mois)).sort((a, b) => (a.date + a.heure).localeCompare(b.date + b.heure));
+  const mois = toutes.filter((c) => !c.supprimee && (c.date || '').startsWith(etat.mois)).sort((a, b) => (a.date + a.heure).localeCompare(b.date + b.heure));
   const col = ['Date', 'Heure', 'N° dossier', 'Assisteur', 'Chauffeur', 'Départ', 'Arrivée', 'Km domicile→PEC', 'Km course', 'Km dépose→domicile', 'Km IK', 'Créneau', 'Approche €', 'Montant HT €', 'DPR', 'Statut'];
   const num = (x) => (x == null || x === '' ? '' : String(x).replace('.', ','));
   const lignes = mois.map((c) => {
@@ -595,6 +615,81 @@ vue.addEventListener('click', (e) => {
     aller('courses', { mois: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` });
   } else if (t.dataset.export) exporter(t.dataset.export).catch((err) => toast('Export impossible : ' + err.message));
 });
+
+// ---------- Fiche chauffeur (superviseur) ----------
+
+function ecranFicheChauffeur() {
+  const ch = gestionChauffeurs.liste().find((x) => x.acces === etat.acces);
+  if (!ch) return aller('reglages');
+  entete('Fiche chauffeur', () => aller('reglages'));
+  $('#action').innerHTML = '';
+  const v = ch.vehicule || {}, so = ch.societe || {};
+  const verif = ch.siretVerif;
+  vue.innerHTML = `
+    <div class="card"><h2>Identité</h2>
+      <div class="g2"><label class="f"><span>Prénom</span><input id="fPrenom" value="${esc(ch.prenom ?? ch.nom)}" autocapitalize="words"></label>
+      <label class="f"><span>Nom</span><input id="fNom" value="${esc(ch.nomFamille ?? '')}" autocapitalize="characters"></label></div>
+      <label class="f"><span>Téléphone</span><input id="fTel" type="tel" value="${esc(ch.telephone ?? '')}"></label>
+      <div class="xs">Nom affiché dans l'appli : prénom + nom.</div></div>
+    <div class="card"><h2>Véhicule</h2>
+      <label class="f"><span>Immatriculation</span><input id="fImmat" value="${esc(v.immat ?? '')}" autocapitalize="characters" placeholder="AB-123-CD"></label>
+      <div class="g2"><label class="f"><span>Marque et modèle (carte grise D.1 / D.3)</span><input id="fModele" value="${esc(v.modele ?? '')}"></label>
+      <label class="f"><span>Puissance fiscale (P.6, en CV)</span><input id="fCv" inputmode="numeric" value="${esc(v.cv ?? '')}"></label></div>
+      <label class="f"><span>Énergie</span><select id="fEnergie">${['', 'Hybride', 'Essence', 'Diesel', 'Électrique', 'GPL'].map((e) => `<option${e === (v.energie || '') ? ' selected' : ''}>${e}</option>`).join('')}</select></label>
+      <div class="xs">Le modèle et la puissance ne peuvent pas être retrouvés gratuitement à partir de la plaque : ils se lisent sur la carte grise.</div></div>
+    <div class="card"><h2>Société</h2>
+      <label class="f"><span>Nom de la société</span><input id="fSociete" value="${esc(so.nom ?? '')}"></label>
+      <label class="f"><span>SIRET (14 chiffres)</span><input id="fSiret" inputmode="numeric" value="${esc(so.siret ?? '')}"></label>
+      <div id="resSiret">${verif ? resultatSiret(verif, so.siret) : ''}</div>
+      <button class="btn sec" id="verifSiret">Vérifier le SIRET</button></div>
+    <div id="msg"></div>
+    <button class="btn" id="enregFiche">Enregistrer la fiche</button>`;
+
+  let derniere = verif || null;
+  $('#verifSiret').onclick = async () => {
+    const s = chiffresSiret($('#fSiret').value);
+    if (!siretValide(s)) { $('#resSiret').innerHTML = '<div class="alerte erreur">Numéro invalide : la clé de contrôle ne correspond pas (faute de frappe ?).</div>'; return; }
+    $('#verifSiret').disabled = true; $('#verifSiret').textContent = 'Vérification…';
+    try {
+      const r = await verifierSiret(s);
+      derniere = { ...r, le: new Date().toISOString(), siret: s };
+      $('#resSiret').innerHTML = resultatSiret(derniere, s);
+      if (r.trouve && !$('#fSociete').value.trim()) $('#fSociete').value = r.nom;
+    } catch (e) {
+      $('#resSiret').innerHTML = `<div class="alerte">Numéro valide, mais l'annuaire des entreprises ne répond pas (${esc(e.message)}). Réessaie plus tard.</div>`;
+    } finally { $('#verifSiret').disabled = false; $('#verifSiret').textContent = 'Vérifier le SIRET'; }
+  };
+  $('#enregFiche').onclick = async () => {
+    const prenom = $('#fPrenom').value.trim(), nomFamille = $('#fNom').value.trim();
+    if (!prenom) return toast('Le prénom est obligatoire.');
+    const nom = `${prenom} ${nomFamille}`.trim();
+    if (gestionChauffeurs.liste().some((x) => x.acces !== ch.acces && x.nom.toLowerCase() === nom.toLowerCase())) return toast('Un autre chauffeur porte déjà ce nom.');
+    const im = formaterImmat($('#fImmat').value);
+    if ($('#fImmat').value.trim() && !im.ok) return toast('Immatriculation non reconnue (format AB-123-CD).');
+    const siret = chiffresSiret($('#fSiret').value);
+    if (siret && !siretValide(siret)) return toast('SIRET invalide.');
+    const champs = {
+      nom, prenom, nomFamille, telephone: $('#fTel').value.trim(),
+      vehicule: { immat: im.texte, modele: $('#fModele').value.trim(), cv: $('#fCv').value.trim(), energie: $('#fEnergie').value },
+      societe: { nom: $('#fSociete').value.trim(), siret },
+      siretVerifie: !!(derniere && derniere.trouve && derniere.siret === siret && derniere.actif),
+      siretVerif: derniere && derniere.siret === siret ? derniere : null,
+    };
+    try {
+      await gestionChauffeurs.maj(ch.acces, champs);
+      toast('Fiche enregistrée.');
+      aller('reglages');
+    } catch (e) { $('#msg').innerHTML = `<div class="alerte erreur">${esc(e.message)}</div>`; }
+  };
+}
+
+function resultatSiret(r, siret) {
+  if (!r.trouve) return '<div class="alerte erreur">SIRET introuvable dans l\'annuaire des entreprises.</div>';
+  const date = r.le ? ` · vérifié le ${new Date(r.le).toLocaleDateString('fr-FR')}` : '';
+  return `<div class="alerte" style="${r.actif ? 'background:#f0fdf4;border-color:#bbf7d0;color:#166534' : ''}">
+    <b>${esc(r.nom)}</b> ${r.actif ? '· en activité' : '· <b>établissement fermé</b>'}<br>
+    <span class="xs" style="color:inherit">${esc(r.adresse)}${r.activite ? ` · code NAF ${esc(r.activite)}` : ''}${date}</span></div>`;
+}
 
 // ---------- Indemnités kilométriques (superviseur) ----------
 
@@ -756,7 +851,7 @@ function rendre() {
   if (session.role === 'code') return ecranCode();
   $('#ongletIk').hidden = estChauffeur();
   if (etat.ecran === 'ik' && estChauffeur()) etat.ecran = 'courses';
-  const f = { courses: ecranCourses, ajouter: ecranAjouter, fiche: ecranFiche, detail: ecranDetail, reglages: ecranReglages, ik: ecranIk }[etat.ecran];
+  const f = { courses: ecranCourses, ajouter: ecranAjouter, fiche: ecranFiche, detail: ecranDetail, reglages: ecranReglages, ik: ecranIk, ficheChauffeur: ecranFicheChauffeur }[etat.ecran];
   Promise.resolve(f()).catch((e) => { vue.innerHTML = `<div class="alerte erreur">Erreur : ${esc(e.message)}</div>`; });
 }
 

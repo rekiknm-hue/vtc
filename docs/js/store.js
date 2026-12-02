@@ -167,6 +167,11 @@ export const chauffeurs = {
     await fb.setDoc(fb.doc(fb.db, 'chauffeurs', acces), { actif }, { merge: true });
     await chargerChauffeurs();
   },
+  /** Complète la fiche (identité, véhicule, société). Le nom affiché suit prénom + nom. */
+  async maj(acces, champs) {
+    await fb.setDoc(fb.doc(fb.db, 'chauffeurs', acces), JSON.parse(JSON.stringify(champs)), { merge: true });
+    await chargerChauffeurs();
+  },
   lienDe(acces) {
     const [lien, code] = acces.split('-');
     return { url: `${location.origin}${location.pathname}#c=${lien}`, code };
@@ -255,6 +260,7 @@ export const courses = {
   async ecrire(c) {
     if (session.role === 'local') return tx('readwrite', (s) => s.put(c));
     const owner = session.role === 'chauffeur' ? session.owner : session.uid;
+    if (session.role === 'chauffeur') c.chauffeur = session.nom; // toujours au nom de sa fiche
     const col = collectionPour(c);
     const ancien = chemins.get(c.id);
     await fb.setDoc(fb.doc(fb.db, col, c.id), propre({ ...c, owner }));
