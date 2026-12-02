@@ -1,6 +1,6 @@
 // Écrans de l'appli : Courses (liste + ajout par le bouton +), IK, Chauffeurs, Compte ; fiche et détail d'une course.
 import { analyser } from './parse.js';
-import { creneau, fraisApproche, montantChauffeur, kmIk, kmCourseRetenus, volOiseau } from './calc.js';
+import { creneau, fraisApproche, montantChauffeur, kmIk, kmCourseRetenus, kmArrondi, volOiseau } from './calc.js';
 import { geocoder, distanceRoute } from './geo.js';
 import { siretValide, chiffresSiret, formaterImmat, verifierSiret } from './entreprise.js';
 import { importerUber, releve, periodeMois, periodeSemaine, decaler, TAUX_MENSUEL } from './ik.js';
@@ -10,7 +10,8 @@ const $ = (s, r = document) => r.querySelector(s);
 const vue = $('#vue');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = (x) => (x == null || Number.isNaN(x) ? '—' : x.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €');
-const km = (x) => (x == null || x === '' || Number.isNaN(+x) ? '—' : (+x).toLocaleString('fr-FR', { maximumFractionDigits: 1 }) + ' km');
+// km affichés arrondis au km le plus proche (les distances brutes restent enregistrées)
+const km = (x) => (x == null || x === '' || Number.isNaN(+x) ? '—' : kmArrondi(x).toLocaleString('fr-FR') + ' km');
 const aujourdhui = () => new Date().toLocaleDateString('sv-SE'); // AAAA-MM-JJ, heure locale
 const auteur = () => (session.role === 'chauffeur' ? session.nom : 'Superviseur');
 const estChauffeur = () => session.role === 'chauffeur';
@@ -27,7 +28,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
-const VERSION = '1.6';
+const VERSION = '1.7';
 const SEUIL = 90; // px de glissement pour supprimer
 // Glisser une course : la supprime ; dans la liste des supprimées, la restaure.
 function activerGlissement(liste, restaurer = false) {
@@ -419,7 +420,7 @@ async function ecranDetail() {
   if (!c) return aller('courses');
   entete('Course', () => { etat.onglet = 'courses'; aller('courses'); });
   $('#action').innerHTML = '';
-  const kmDefaut = c.kmConfirmes != null && c.kmConfirmes !== '' ? c.kmConfirmes : (c.kmCalcules ?? 0);
+  const kmDefaut = kmArrondi(c.kmConfirmes != null && c.kmConfirmes !== '' ? c.kmConfirmes : (c.kmCalcules ?? 0));
   vue.innerHTML = `
     ${c.statut === 'annulee' ? '<div class="alerte">Course annulée : elle reste dans l\'historique mais ne compte plus.</div>' : ''}
     <div class="card"><h2>Confirmer après la course</h2>
@@ -463,7 +464,7 @@ async function ecranDetail() {
     const nouv = { dpr, statut: c.statut === 'annulee' ? 'annulee' : 'confirmee' };
     if (!dpr) {
       if (Number.isNaN(v) || v < 0) return toast('Km invalides.');
-      nouv.kmConfirmes = Math.round(v * 10) / 10;
+      nouv.kmConfirmes = kmArrondi(v);
     }
     await sauver(c, nouv);
     toast(dpr ? 'DPR enregistré.' : 'Course confirmée.');
@@ -723,7 +724,7 @@ async function exporter(type) {
   const num = (x) => (x == null || x === '' ? '' : String(x).replace('.', ','));
   const lignes = mois.map((c) => {
     const d = deriver(c, reg);
-    return [c.date, c.heure, c.ref, c.assisteur, c.chauffeur, c.depart, c.arrivee, num(c.kmAller), num(d.kmCourseRetenus), num(c.kmRetour), num(d.kmIk), d.creneau, num(d.approche), num(d.montant), c.dpr ? 'oui' : '', c.statut];
+    return [c.date, c.heure, c.ref, c.assisteur, c.chauffeur, c.depart, c.arrivee, num(c.kmAller == null ? null : kmArrondi(c.kmAller)), num(d.kmCourseRetenus), num(c.kmRetour == null ? null : kmArrondi(c.kmRetour)), num(d.kmIk), d.creneau, num(d.approche), num(d.montant), c.dpr ? 'oui' : '', c.statut];
   });
   const csv = '﻿' + [col, ...lignes].map((l) => l.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(';')).join('\r\n');
   await partager(`courses-${etat.mois}.csv`, csv, 'text/csv');

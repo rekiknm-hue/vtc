@@ -46,9 +46,15 @@ export function montantChauffeur({ heure, kmCourse, approche, dpr }) {
   return { creneau: c, montant: calcule, detail: `${fr(app)} € + ${fr(km)} km × ${fr(t.prixKm)} €` };
 }
 
+/** Km arrondis au km le plus proche (décision Naïm 02/12) : ,0 à ,4 → en dessous ; ,5 à ,9 → au-dessus. */
+export function kmArrondi(x) {
+  const v = Number(x);
+  return Number.isFinite(v) ? Math.round(v) : 0;
+}
+
 /** Km retenus pour les IK du frère : domicile → prise en charge + course + dépose → domicile. */
 export function kmIk({ kmAller, kmCourse, kmRetour, dpr }) {
-  const a = Number(kmAller) || 0, c = Number(kmCourse) || 0, r = Number(kmRetour) || 0;
+  const a = kmArrondi(kmAller), c = kmArrondi(kmCourse), r = kmArrondi(kmRetour);
   // DPR : le frère s'est déplacé jusqu'à la prise en charge puis est rentré, sans course.
   if (dpr) return arrondi(a * 2);
   return arrondi(a + c + r);
@@ -56,8 +62,8 @@ export function kmIk({ kmAller, kmCourse, kmRetour, dpr }) {
 
 /** Km de course retenus : ceux confirmés par le chauffeur, sinon ceux calculés par la route. */
 export function kmCourseRetenus(course) {
-  if (course.kmConfirmes != null && course.kmConfirmes !== '') return Number(course.kmConfirmes);
-  return Number(course.kmCalcules) || 0;
+  if (course.kmConfirmes != null && course.kmConfirmes !== '') return kmArrondi(course.kmConfirmes);
+  return kmArrondi(course.kmCalcules);
 }
 
 /** Distance à vol d'oiseau en km (formule de haversine). */

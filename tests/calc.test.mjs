@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { creneau, fraisApproche, montantChauffeur, kmIk, baremeIk5cv } from '../docs/js/calc.js';
+import { creneau, fraisApproche, montantChauffeur, kmIk, kmArrondi, kmCourseRetenus, baremeIk5cv } from '../docs/js/calc.js';
 
 test('créneau selon l\'heure de prise en charge', () => {
   assert.equal(creneau('06:59'), 'nuit');
@@ -35,7 +35,7 @@ test('DPR : minimum seul, sans approche', () => {
 });
 
 test('km IK : domicile → PEC + course + dépose → domicile', () => {
-  assert.equal(kmIk({ kmAller: 8.2, kmCourse: 20.5, kmRetour: 11.1 }), 39.8);
+  assert.equal(kmIk({ kmAller: 8.2, kmCourse: 20.5, kmRetour: 11.1 }), 40); // 8 + 21 + 11
   assert.equal(kmIk({ kmAller: 8, kmCourse: 20, kmRetour: 11, dpr: true }), 16); // aller-retour à la PEC
 });
 
@@ -43,4 +43,14 @@ test('barème 5 CV', () => {
   assert.equal(baremeIk5cv(4000), 2544);
   assert.equal(baremeIk5cv(10000), 4965);
   assert.equal(baremeIk5cv(100000), 42700);
+});
+
+test('km arrondis au km le plus proche (,0-,4 en dessous ; ,5-,9 au-dessus)', () => {
+  assert.equal(kmArrondi(4.4), 4);
+  assert.equal(kmArrondi(4.5), 5);
+  assert.equal(kmArrondi(4.7), 5);
+  assert.equal(kmArrondi(12.04), 12);
+  assert.equal(kmArrondi(null), 0);
+  assert.equal(kmCourseRetenus({ kmCalcules: 4.7 }), 5);
+  assert.equal(kmCourseRetenus({ kmCalcules: 4.7, kmConfirmes: 6.4 }), 6);
 });

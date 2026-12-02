@@ -40,3 +40,4 @@
 - 4 onglets : Courses (ajout par le bouton +), IK, Chauffeurs, Compte. Les chauffeurs voient Courses et Compte.
 - Changement d’affichage uniquement : aucune donnée déplacée ni supprimée, base et règles inchangées.
 - Supprimer un chauffeur (poubelle + confirmation) : effacé seulement s’il n’a aucune course ; sinon masqué (lien coupé), courses gardées, restaurable via « Voir les chauffeurs supprimés ».
+- Km arrondis au km le plus proche (,0-,4 en dessous ; ,5-,9 au-dessus) pour montants, IK, affichage et exports. Distances brutes gardées en base. Paliers d’approche : distance brute.
