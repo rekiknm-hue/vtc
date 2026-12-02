@@ -156,7 +156,7 @@ export async function pdfReleve(d) {
   trait(C.marine); doc.setLineWidth(0.4); doc.roundedRect(G, y, L, 44, 2, 2, 'S');
   police('bold', 9); couleur(C.marine); texte('ATTESTATION', G + 4, y + 6);
   police('normal', 8.5); couleur(C.encre);
-  const att = doc.splitTextToSize(t(`Je soussigné(e) ${d.beneficiaire.nom || '............................................'}, certifie sur l'honneur l'exactitude des déplacements professionnels figurant sur ce relevé, effectués avec le véhicule désigné ci-dessus, dont je dispose à titre personnel.`), L - 8);
+  const att = doc.splitTextToSize(t(`Je soussigné(e) ${d.beneficiaire.nom || '[nom à compléter dans la fiche superviseur]'}, certifie sur l'honneur l'exactitude des déplacements professionnels figurant sur ce relevé, effectués avec le véhicule désigné ci-dessus, dont je dispose à titre personnel.`), L - 8);
   doc.text(att, G + 4, y + 12);
   const champ = (lib, val, x, yy) => {
     police('normal', 8.5); couleur(C.gris); texte(lib, x, yy);

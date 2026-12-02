@@ -28,7 +28,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
-const VERSION = '2.4';
+const VERSION = '2.5';
 const SEUIL = 90; // px de glissement pour supprimer
 // Glisser une course : la supprime ; dans la liste des supprimées, la restaure.
 function activerGlissement(liste, restaurer = false) {
@@ -1007,7 +1007,7 @@ async function ecranIk() {
         periode: { libelle: p.libelle, du: jfr(p.debut), au: jfr(p.fin) }, edite: new Date().toLocaleDateString('fr-FR'),
         signature: rv.signature || '',
         faitA: villeDomicile(reg), faitLe: new Date().toLocaleDateString('fr-FR'),
-        beneficiaire: { nom: rv.nom, societe: rv.societe, siret: rv.siret ? rv.siret.replace(/(\d{3})(\d{3})(\d{3})(\d{5})/, '$1 $2 $3 $4') : '' },
+        beneficiaire: { nom: rv.nom || (reg.frere && reg.frere !== 'Moi' ? reg.frere : ''), societe: rv.societe, siret: rv.siret ? rv.siret.replace(/(\d{3})(\d{3})(\d{3})(\d{5})/, '$1 $2 $3 $4') : '' },
         vehicule: { modele: rv.modele, immat: rv.immat, cv: rv.cv },
         compteur: r.compteur,
         chiffres: { total: km(r.total), ik: eur(r.ikPeriode), cumul: km(r.cumulKm), cumulAu: dateFr(p.fin) },
