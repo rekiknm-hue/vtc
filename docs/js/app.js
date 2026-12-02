@@ -27,6 +27,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
+const SEUIL = 90; // px de glissement pour supprimer
 function activerGlissement(liste) {
   vue.querySelectorAll('.it[data-detail]').forEach((el) => {
     let x0 = null, y0 = 0, dx = 0, horizontal = null;
@@ -38,13 +39,14 @@ function activerGlissement(liste) {
       if (!horizontal) return;
       dx = mx;
       el.style.transform = `translateX(${dx}px)`;
-      el.style.background = Math.abs(dx) > 110 ? '#fee2e2' : '';
+      el.style.background = Math.abs(dx) > SEUIL ? '#fee2e2' : '';
     }, { passive: true });
+    el.addEventListener('touchcancel', () => { x0 = null; el.style.transform = ''; el.style.background = ''; });
     el.addEventListener('touchend', async () => {
       if (x0 == null) return;
       x0 = null;
       el.style.transition = 'transform .2s, opacity .2s';
-      if (!horizontal || Math.abs(dx) < 110) { el.style.transform = ''; el.style.background = ''; return; }
+      if (!horizontal || Math.abs(dx) < SEUIL) { el.style.transform = ''; el.style.background = ''; return; }
       el.dataset.glisse = '1'; // évite d'ouvrir la course au relâchement
       el.style.transform = `translateX(${dx > 0 ? '' : '-'}110%)`; el.style.opacity = '0';
       const c = liste.find((x) => x.id === el.dataset.detail);
@@ -553,7 +555,7 @@ function ecranReglages() {
       <label class="btn sec" style="margin-top:10px">Restaurer une sauvegarde<input type="file" accept="application/json,.json" id="restaurer" hidden></label></div>
     ${partage ? `<div class="card" style="margin-top:16px"><h2>Compte</h2><div class="kv"><span>Connecté</span><span>${esc(session.email)}</span></div>
       <button class="btn sec" id="deco" style="margin-top:8px">Se déconnecter</button></div>` : ''}
-    <div class="xs" style="text-align:center;margin-top:12px">Version 1.1 · ${partage ? 'base partagée' : 'données sur ce téléphone uniquement'}</div>`;
+    <div class="xs" style="text-align:center;margin-top:12px">Version 1.2 (glisser) · ${partage ? 'base partagée' : 'données sur ce téléphone uniquement'}</div>`;
   if (partage) {
     $('#deco').onclick = () => confirm('Se déconnecter ?') && deconnexion();
     $('#ajoutCh').onclick = async () => {
@@ -898,6 +900,12 @@ function rendre() {
 }
 
 // Appli installée sur l'écran d'accueil : fonctionne aussi sans réseau (sauf calcul des km)
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  // à l'arrivée d'une nouvelle version, recharge une fois pour l'utiliser tout de suite
+  const avait = !!navigator.serviceWorker.controller;
+  let recharge = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (avait && !recharge) { recharge = true; location.reload(); } });
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
 
 demarrer().then(rendre).catch((e) => { vue.innerHTML = `<div class="alerte erreur">Démarrage impossible : ${esc(e.message)}</div>`; });

@@ -1,6 +1,6 @@
 // Cache hors ligne : appli d'abord depuis le réseau (pour recevoir les mises à jour),
 // moteur de lecture (gros fichiers) depuis le cache.
-const CACHE = 'courses-v9';
+const CACHE = 'courses-v10';
 const APP = ['./', 'index.html', 'app.css', 'manifest.webmanifest', 'js/app.js', 'js/parse.js', 'js/calc.js', 'js/geo.js', 'js/store.js', 'js/ocr.js', 'js/ocrcore.js', 'js/config.js', 'js/ik.js', 'js/entreprise.js', 'icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
@@ -18,7 +18,8 @@ self.addEventListener('fetch', (e) => {
     })));
     return;
   }
-  e.respondWith(fetch(e.request).then((res) => {
+  // no-cache : redemande toujours au serveur la dernière version (sinon le navigateur garde jusqu'à 10 min l'ancienne)
+  e.respondWith(fetch(e.request, { cache: 'no-cache' }).then((res) => {
     const copie = res.clone(); caches.open(CACHE).then((c) => c.put(e.request, copie)); return res;
   }).catch(() => caches.match(e.request)));
 });
