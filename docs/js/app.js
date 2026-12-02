@@ -27,9 +27,10 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
-const VERSION = '1.5';
+const VERSION = '1.6';
 const SEUIL = 90; // px de glissement pour supprimer
-function activerGlissement(liste) {
+// Glisser une course : la supprime ; dans la liste des supprimées, la restaure.
+function activerGlissement(liste, restaurer = false) {
   vue.querySelectorAll('.it[data-detail]').forEach((el) => {
     let x0 = null, y0 = 0, dx = 0, horizontal = null;
     el.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; horizontal = null; el.style.transition = 'none'; }, { passive: true });
@@ -40,7 +41,7 @@ function activerGlissement(liste) {
       if (!horizontal) return;
       dx = mx;
       el.style.transform = `translateX(${dx}px)`;
-      el.style.background = Math.abs(dx) > SEUIL ? '#fee2e2' : '';
+      el.style.background = Math.abs(dx) > SEUIL ? (restaurer ? '#dcfce7' : '#fee2e2') : '';
     }, { passive: true });
     el.addEventListener('touchcancel', () => { x0 = null; el.style.transform = ''; el.style.background = ''; });
     el.addEventListener('touchend', async () => {
@@ -52,8 +53,8 @@ function activerGlissement(liste) {
       el.style.transform = `translateX(${dx > 0 ? '' : '-'}110%)`; el.style.opacity = '0';
       const c = liste.find((x) => x.id === el.dataset.detail);
       try {
-        await sauver(c, { supprimee: true });
-        toastAnnuler('Course supprimée.', async () => { await sauver(c, { supprimee: false }); rendre(); });
+        await sauver(c, { supprimee: !restaurer });
+        toastAnnuler(restaurer ? 'Course restaurée.' : 'Course supprimée.', async () => { await sauver(c, { supprimee: restaurer }); rendre(); });
         setTimeout(() => rendre(), 220);
       } catch (err) { toast('Suppression impossible : ' + err.message); rendre(); }
     });
@@ -163,6 +164,7 @@ async function ecranCourses() {
   }
 
   let html = `<div class="mois"><button data-mois="-1" aria-label="Mois précédent">‹</button><b>${esc(libMois)}</b><button data-mois="1" aria-label="Mois suivant">›</button></div>`;
+  if (etat.voirSupprimees) html += `<div class="alerte" style="background:#f0fdf4;border-color:#bbf7d0;color:#166534">Courses supprimées. Fais glisser une course pour la <b>restaurer</b>.<button class="btn sec" id="sortirSuppr" style="margin-top:10px;min-height:44px;padding:10px">‹ Revenir aux courses</button></div>`;
   if (!reg.domicile && !estChauffeur()) html += `<div class="alerte">Commence par saisir l'adresse du domicile dans l'onglet <b>Compte</b> : elle sert au calcul des km.</div>`;
   if (aConfirmer) html += `<div class="alerte">${aConfirmer} course${aConfirmer > 1 ? 's' : ''} à confirmer (km de course réels ou DPR).</div>`;
   const totalDu = Object.values(parChauffeur).reduce((t, x) => t + x.montant, 0);
@@ -205,8 +207,9 @@ async function ecranCourses() {
   if (!etat.voirSupprimees) html += `<button class="fab" data-ajout aria-label="Ajouter une course"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>`;
   if (n !== rendu) return; // l'utilisateur a changé d'écran entre-temps
   vue.innerHTML = html;
+  if ($('#sortirSuppr')) $('#sortirSuppr').onclick = () => { etat.voirSupprimees = false; rendre(); };
   if ($('#voirSuppr')) $('#voirSuppr').onclick = () => { etat.voirSupprimees = !etat.voirSupprimees; rendre(); };
-  if (!estChauffeur() && !etat.voirSupprimees) activerGlissement(mois);
+  if (!estChauffeur()) activerGlissement(mois, !!etat.voirSupprimees);
 }
 
 function ville(adr) {
