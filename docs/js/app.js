@@ -16,7 +16,9 @@ const aujourdhui = () => new Date().toLocaleDateString('sv-SE'); // AAAA-MM-JJ, 
 const auteur = () => (session.role === 'chauffeur' ? session.nom : 'Superviseur');
 const estChauffeur = () => session.role === 'chauffeur';
 
-let etat = { onglet: 'courses', ecran: 'courses', mois: aujourdhui().slice(0, 7), brouillon: null, idDetail: null };
+// le mois affiché survit au rechargement de la page (glisser vers le bas), pas à la fermeture de l'onglet
+const moisGarde = (() => { try { const m = sessionStorage.getItem('moisAffiche'); return /^\d{4}-\d{2}$/.test(m || '') ? m : null; } catch { return null; } })();
+let etat = { onglet: 'courses', ecran: 'courses', mois: moisGarde || aujourdhui().slice(0, 7), brouillon: null, idDetail: null };
 
 /** Message avec bouton « Annuler » pendant 5 secondes. */
 function toastAnnuler(msg, annuler) {
@@ -28,7 +30,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
-const VERSION = '4.7';
+const VERSION = '4.8';
 const SEUIL = 90; // px de glissement pour supprimer
 // Glisser une course : la supprime ; dans la liste des supprimées, la restaure.
 function activerGlissement(liste, restaurer = false) {
@@ -184,6 +186,7 @@ async function calculerTrajets(c, reg) {
 
 async function ecranCourses() {
   entete('Courses');
+  try { sessionStorage.setItem('moisAffiche', etat.mois); } catch { /* navigation privée */ }
   $('#action').innerHTML = '';
   const reg = reglages();
   const n = rendu;
