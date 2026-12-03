@@ -13,6 +13,8 @@ rules_version = '2';
 //                                 Sans elle, impossible d'ouvrir un espace : l'inscription n'est pas libre.
 // - invitations/{code}          : code d'invitation (8 caractères, usage unique, 7 jours) → fiche chauffeur.
 //                                 Lisible seulement par qui connaît le code exact ; jamais listable.
+// - justificatifs/{id}          : photo d'un justificatif de péage (une par document). owner = superviseur,
+//                                 acces = dossier du chauffeur ('' = courses du superviseur). Jamais effacée.
 // Une fiche rattachée à un compte (champ compte) n'est plus accessible que par ce compte et le superviseur :
 // l'ancien lien + code cesse de marcher.
 service cloud.firestore {
@@ -62,6 +64,25 @@ service cloud.firestore {
       }
     }
 
+    match /justificatifs/{id} {
+      function ficheJ(a) { return get(/databases/$(database)/documents/chauffeurs/$(a)).data; }
+      // chauffeur actif de ce dossier (compte rattaché, ou ancien accès lien + code)
+      function chauffeurDe(a) { return a != '' && exists(/databases/$(database)/documents/chauffeurs/$(a))
+        && ficheJ(a).actif == true && (ficheJ(a).get('compte', null) == request.auth.uid
+          || (ficheJ(a).get('compte', null) == null && !parMotDePasse())); }
+      function j() { return request.resource.data; }
+      allow get: if connecte() && ((superviseur() && resource.data.owner == request.auth.uid) || chauffeurDe(resource.data.acces));
+      allow list: if superviseur() && resource.data.owner == request.auth.uid;
+      allow create: if connecte() && j().keys().hasOnly(['owner', 'acces', 'course', 'data', 'creeLe'])
+        && j().data is string && j().data.size() < 900000 && j().data.matches('data:image/.*')
+        && ((superviseur() && j().owner == request.auth.uid)
+          || (chauffeurDe(j().acces) && ficheJ(j().acces).owner == j().owner));
+      // le superviseur rattache la photo au nouveau dossier quand la course change de chauffeur ou de lien
+      allow update: if superviseur() && resource.data.owner == request.auth.uid
+        && j().diff(resource.data).affectedKeys().hasOnly(['acces']);
+      allow delete: if false;
+    }
+
     match /chauffeurs/{acces} {
       function fiche() { return get(/databases/$(database)/documents/chauffeurs/$(acces)).data; }
       function libreOuMoi(d) { return d.get('compte', null) == null || d.compte == request.auth.uid; }
@@ -93,14 +114,20 @@ service cloud.firestore {
         allow read: if connecte() && (proprio() || actif());
         // Le chauffeur ne peut écrire qu'à son nom, ne fixe jamais les frais d'approche
         // et ne peut pas effacer l'historique (il ne peut qu'y ajouter).
+        // forfait : le chauffeur le propose seulement ; seul le superviseur le valide ou le refuse
+        function forfaitPropose(m) { return m.get('forfait', null) == null || m.forfait.statut == 'propose'; }
         allow create: if connecte() && nouv().owner == fiche().owner
           && (proprio() || (actif()
             && nouv().get('chauffeur', '') == fiche().nom
-            && nouv().get('approcheManuelle', null) == null));
+            && nouv().get('approcheManuelle', null) == null
+            && forfaitPropose(nouv())));
         allow update: if connecte() && nouv().owner == fiche().owner
           && (proprio() || (actif()
             && nouv().get('chauffeur', '') == fiche().nom
             && nouv().get('approcheManuelle', null) == resource.data.get('approcheManuelle', null)
+            && (nouv().get('forfait', null) == resource.data.get('forfait', null)
+              || (forfaitPropose(nouv()) && (nouv().get('forfait', null) != null
+                || resource.data.get('forfait', null) == null || resource.data.forfait.statut != 'valide')))
             && hist(nouv()).size() >= hist(resource.data).size()
             && hist(nouv()).hasAll(hist(resource.data))));
         // rien ne s'efface : seul le superviseur peut déplacer une course (changement de chauffeur)

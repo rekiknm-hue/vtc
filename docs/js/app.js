@@ -4,7 +4,7 @@ import { creneau, fraisApproche, montantChauffeur, kmIk, kmCourseRetenus, kmArro
 import { geocoder, distanceRoute, suggestions } from './geo.js';
 import { siretValide, chiffresSiret, formaterImmat, rechercherEntreprises } from './entreprise.js';
 import { importerUber, releve, periodeMois, periodeAnnee, decaler, lignesBareme } from './ik.js';
-import { courses, reglages, enregistrerReglages, nouvelId, session, partage, demarrer, connexion, motDePasseOublie, deconnexion, ouvrirChauffeur, chauffeurs as gestionChauffeurs, ik as donneesIk, oublierLien, creerCompteChauffeur, rattacher, afficherCode, normaliserCode, inviterSuperviseur, supprimerMonCompte } from './store.js';
+import { courses, reglages, enregistrerReglages, nouvelId, session, partage, demarrer, connexion, motDePasseOublie, deconnexion, ouvrirChauffeur, chauffeurs as gestionChauffeurs, ik as donneesIk, oublierLien, creerCompteChauffeur, rattacher, afficherCode, normaliserCode, inviterSuperviseur, supprimerMonCompte, justificatifs } from './store.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const vue = $('#vue');
@@ -28,7 +28,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
-const VERSION = '4.6';
+const VERSION = '4.7';
 const SEUIL = 90; // px de glissement pour supprimer
 // Glisser une course : la supprime ; dans la liste des supprimées, la restaure.
 function activerGlissement(liste, restaurer = false) {
@@ -115,7 +115,7 @@ function aller(ecran, extra = {}) {
 
 document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => {
   etat.onglet = b.dataset.onglet;
-  etat.voirSupprimees = false; etat.voirChSuppr = false; etat.sousCompte = ''; etat.filtreAConfirmer = false;
+  etat.voirSupprimees = false; etat.voirChSuppr = false; etat.sousCompte = ''; etat.filtreAConfirmer = false; etat.filtreForfait = false;
   if (b.dataset.onglet === 'ik') periodeIk = periodeMois(etat.mois); // même mois que l'onglet Courses
   aller(b.dataset.onglet, { brouillon: null });
 }));
@@ -128,7 +128,9 @@ function deriver(c, reg) {
   const fa = c.approcheManuelle != null && c.approcheManuelle !== ''
     ? { montant: Number(c.approcheManuelle), note: 'saisi à la main' }
     : fraisApproche(c.dansPeriph, c.kmCentre);
-  const m = montantChauffeur({ heure: c.heure, kmCourse: kmC, approche: fa.montant, dpr: c.dpr });
+  let m = montantChauffeur({ heure: c.heure, kmCourse: kmC, approche: fa.montant, dpr: c.dpr });
+  // forfait validé par le superviseur : il remplace la grille
+  if (forfaitValide(c)) m = { ...m, montant: Number(c.forfait.montant), detail: 'forfait validé (au lieu de la grille)' };
   const estFrere = !estChauffeur() && (c._frere != null ? c._frere : (!c.chauffeur || c.chauffeur === reg.frere));
   return {
     creneau: creneau(c.heure),
@@ -137,9 +139,19 @@ function deriver(c, reg) {
     approcheNote: fa.note,
     montant: c.statut === 'annulee' || c.supprimee ? 0 : m.montant,
     montantDetail: m.detail,
+    montantPeages: c.statut === 'annulee' || c.supprimee ? 0 : totalPeages(c),
     kmIk: estFrere && c.statut !== 'annulee' && !c.supprimee ? kmIk({ kmAller: c.kmAller, kmCourse: kmC, kmRetour: c.kmRetour, dpr: c.dpr }) : 0,
   };
 }
+
+/** Forfait et péages d'une course.
+ *  forfait = { montant (HT), statut: 'propose' | 'valide' | 'refuse', par, le } : le chauffeur le propose, le superviseur valide.
+ *  peages = [{ id, montant (payé, frais réels), libelle, justifs: [{ id }], par, le, retire? }] : un péage retiré reste gardé. */
+const forfaitValide = (c) => !!(c.forfait && c.forfait.statut === 'valide' && Number(c.forfait.montant) >= 0);
+const forfaitEnAttente = (c) => !!(c.forfait && c.forfait.statut === 'propose');
+const peagesActifs = (c) => (c.peages || []).filter((p) => !p.retire);
+const totalPeages = (c) => Math.round(peagesActifs(c).reduce((t, p) => t + (Number(p.montant) || 0), 0) * 100) / 100;
+const nombreFr = (v) => { const x = parseFloat(String(v ?? '').replace(/\s/g, '').replace(',', '.')); return Number.isFinite(x) && x >= 0 ? Math.round(x * 100) / 100 : null; };
 
 /** Géocode les adresses et calcule les distances par la route. Modifie c. */
 async function calculerTrajets(c, reg) {
@@ -179,7 +191,9 @@ async function ecranCourses() {
   const duMois = toutes.filter((c) => (c.date || '').startsWith(etat.mois));
   const nbSuppr = duMois.filter((c) => c.supprimee).length;
   const aFaire = (c) => !c.supprimee && c.statut === 'a_confirmer' && !c.dpr && (c.date || '') <= aujourdhui();
-  const mois = duMois.filter((c) => etat.voirSupprimees ? c.supprimee : etat.filtreAConfirmer ? aFaire(c) : !c.supprimee);
+  const forfaitAValider = (c) => !c.supprimee && c.statut !== 'annulee' && forfaitEnAttente(c);
+  const mois = duMois.filter((c) => etat.voirSupprimees ? c.supprimee : etat.filtreAConfirmer ? aFaire(c) : etat.filtreForfait ? forfaitAValider(c) : !c.supprimee);
+  const nbForfaits = duMois.filter(forfaitAValider).length;
   const [a, m] = etat.mois.split('-').map(Number);
   const libMois = new Date(a, m - 1, 1).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
 
@@ -191,8 +205,8 @@ async function ecranCourses() {
     kmIkMois += d.kmIk;
     if (c.statut !== 'annulee') {
       const n = c.chauffeur || reg.frere;
-      parChauffeur[n] = parChauffeur[n] || { nb: 0, montant: 0 };
-      parChauffeur[n].nb++; parChauffeur[n].montant += d.montant;
+      parChauffeur[n] = parChauffeur[n] || { nb: 0, montant: 0, peages: 0 };
+      parChauffeur[n].nb++; parChauffeur[n].montant += d.montant; parChauffeur[n].peages += d.montantPeages;
       if (c.statut === 'a_confirmer' && c.date <= aujourdhui()) aConfirmer++;
     }
   }
@@ -206,16 +220,19 @@ async function ecranCourses() {
     if (etapes.some((e) => !e[2])) html += `<div class="card demarrage"><h2>Pour bien démarrer</h2>${etapes.map(([k, t, ok]) => `<button class="etape${ok ? ' ok' : ''}" data-etape="${k}"><span class="coche">${ok ? '✓' : ''}</span><span class="grow">${t}</span>${ok ? '' : '<span class="chev">›</span>'}</button>`).join('')}</div>`;
   }
   if (estChauffeur() && !session.compte && partage) html += `<div class="alerte" style="background:#f0fdf4;border-color:#bbf7d0;color:#166534">Crée ton compte (1 minute) pour te connecter avec ton e-mail, sans garder le lien. <button class="btn vert" id="versCompte" style="margin-top:8px;min-height:44px;padding:10px">Créer mon compte</button></div>`;
-  if (etat.filtreAConfirmer) html += `<button class="alerte bandeau" id="filtreAC">Seulement les courses à confirmer · <b>‹ Voir toutes les courses</b></button>`;
+  if (etat.filtreForfait) html += `<button class="alerte bandeau" id="filtreForf">Seulement les forfaits à valider · <b>‹ Voir toutes les courses</b></button>`;
+  else if (nbForfaits && !estChauffeur() && !etat.voirSupprimees && !etat.filtreAConfirmer) html += `<button class="alerte bandeau" id="filtreForf" style="background:#fff7ed;border-color:#fed7aa;color:#9a3412">${nbForfaits} forfait${nbForfaits > 1 ? 's' : ''} proposé${nbForfaits > 1 ? 's' : ''} par les chauffeurs, à valider · <b>Les voir ›</b></button>`;
+  if (etat.filtreForfait) { /* bandeau ci-dessus */ } else if (etat.filtreAConfirmer) html += `<button class="alerte bandeau" id="filtreAC">Seulement les courses à confirmer · <b>‹ Voir toutes les courses</b></button>`;
   else if (aConfirmer && !etat.voirSupprimees) html += `<button class="alerte bandeau" id="filtreAC">${aConfirmer} course${aConfirmer > 1 ? 's' : ''} à confirmer (km réels ou DPR) · <b>Les voir ›</b></button>`;
   const totalDu = Object.values(parChauffeur).reduce((t, x) => t + x.montant, 0);
+  const totalPeagesMois = Math.round(Object.values(parChauffeur).reduce((t, x) => t + x.peages, 0) * 100) / 100;
   html += `<div class="card"><div class="row"><div>${estChauffeur()
-    ? (session.tva ? `<div class="xs">Montant estimé ce mois (TTC, TVA 10 %)</div><div class="big">≈ ${eur(montantsTva(totalDu, true).ttc)}</div><div class="xs">dont ${eur(montantsTva(totalDu, true).ht)} HT</div>` : `<div class="xs">Montant estimé ce mois (HT)</div><div class="big">≈ ${eur(Math.round(totalDu * 100) / 100)}</div>`)
+    ? (session.tva ? `<div class="xs">Montant estimé ce mois (TTC, TVA 10 %)</div><div class="big">≈ ${eur(montantsTva(totalDu, true).ttc)}</div><div class="xs">dont ${eur(montantsTva(totalDu, true).ht)} HT</div>` : `<div class="xs">Montant estimé ce mois (HT)</div><div class="big">≈ ${eur(Math.round(totalDu * 100) / 100)}</div>`) + (totalPeagesMois ? `<div class="xs">+ péages ${eur(totalPeagesMois)}</div>` : '')
     : `<div class="xs">Km IK du mois (${esc(reg.frere)})</div><div class="big">${km(Math.round(kmIkMois * 10) / 10)}</div>`}</div>
     <div style="text-align:right"><div class="xs">Courses</div><div class="big">${mois.filter((c) => c.statut !== 'annulee').length}</div></div></div>`;
   const noms = Object.keys(parChauffeur);
   if (noms.length && !estChauffeur()) {
-    html += `<div style="margin-top:8px">` + noms.map((n) => `<div class="kv"><span>${esc(n)} · ${parChauffeur[n].nb} course${parChauffeur[n].nb > 1 ? 's' : ''}</span><span>${(() => { const f = ficheDe(n); const mt = montantsTva(parChauffeur[n].montant, f && f.tva); return mt.avecTva ? `≈ ${eur(mt.ttc)} TTC` : `≈ ${eur(mt.ht)} HT`; })()}</span></div>`).join('') + `<div class="xs" style="margin-top:6px">Montants des chauffeurs : estimations, susceptibles d'être revues.</div></div>`;
+    html += `<div style="margin-top:8px">` + noms.map((n) => `<div class="kv"><span>${esc(n)} · ${parChauffeur[n].nb} course${parChauffeur[n].nb > 1 ? 's' : ''}</span><span>${(() => { const f = ficheDe(n); const mt = montantsTva(parChauffeur[n].montant, f && f.tva); return (mt.avecTva ? `≈ ${eur(mt.ttc)} TTC` : `≈ ${eur(mt.ht)} HT`) + (parChauffeur[n].peages ? ` <span class="xs">+ péages ${eur(Math.round(parChauffeur[n].peages * 100) / 100)}</span>` : ''); })()}</span></div>`).join('') + `<div class="xs" style="margin-top:6px">Montants des chauffeurs : estimations, susceptibles d'être revues.</div></div>`;
   }
   html += `</div>`;
 
@@ -233,10 +250,12 @@ async function ecranCourses() {
       const pill = c.supprimee ? '<span class="pill p-ann">supprimée</span>' : c.statut === 'annulee' ? '<span class="pill p-ann">annulée</span>'
         : c.dpr ? '<span class="pill p-dpr">DPR</span>'
           : c.statut === 'confirmee' ? '<span class="pill p-ok">confirmée</span>' : '<span class="pill p-todo">à confirmer</span>';
+      const extra = (forfaitEnAttente(c) ? ' <span class="pill p-forf">forfait à valider</span>' : forfaitValide(c) ? ' <span class="pill p-forf">forfait</span>' : '')
+        + (d.montantPeages ? ` <span class="pill p-dpr">péages ${eur(d.montantPeages)}</span>` : '');
       html += `<button class="it" data-detail="${esc(c.id)}">
         <div class="h">${esc(c.heure || '--:--')}</div>
         <div class="grow"><div class="tr">${esc(lieuCourt(c.depart, c.arrivee))} → ${esc(lieuCourt(c.arrivee, c.depart))}</div>
-          <div class="xs">${esc(c.chauffeur || reg.frere)} · ${esc(c.ref || 'sans n°')} ${pill}</div></div>
+          <div class="xs">${esc(c.chauffeur || reg.frere)} · ${esc(c.ref || 'sans n°')} ${pill}${extra}</div></div>
         <div class="right"><div class="amt">≈ ${eur(d.montant)}</div><div class="xs">${km(d.kmCourseRetenus)}</div></div>
       </button>`;
     }
@@ -249,6 +268,7 @@ async function ecranCourses() {
   if (n !== rendu) return; // l'utilisateur a changé d'écran entre-temps
   vue.innerHTML = html;
   if ($('#filtreAC')) $('#filtreAC').onclick = () => { etat.filtreAConfirmer = !etat.filtreAConfirmer; rendre(); };
+  if ($('#filtreForf')) $('#filtreForf').onclick = () => { etat.filtreForfait = !etat.filtreForfait; etat.filtreAConfirmer = false; rendre(); };
   vue.querySelectorAll('[data-etape]').forEach((b) => b.onclick = () => { etat.onglet = 'compte'; etat.sousCompte = b.dataset.etape; aller('compte'); });
   if ($('#versCompte')) $('#versCompte').onclick = () => { etat.onglet = 'compte'; aller('compte'); };
   if ($('#sortirSuppr')) $('#sortirSuppr').onclick = () => { etat.voirSupprimees = false; rendre(); };
@@ -391,7 +411,9 @@ function resultatHtml(c, reg) {
     ${c.kmIndicatif ? `<div class="kv"><span>Km indiqués par l'assisteur</span><span>${km(c.kmIndicatif)}</span></div>` : ''}
     <div class="kv"><span>Créneau</span><span><span class="pill p-${d.creneau}">${d.creneau}</span></span></div>
     <div class="kv"><span>Frais d'approche ${c.dansPeriph ? '(dans le périph)' : `(${km(c.kmCentre)} du centre)`}</span><span>${eur(d.approche)}${d.approcheNote ? ` <span class="xs">${esc(d.approcheNote)}</span>` : ''}</span></div>
-    <div class="kv"><span>Montant estimé pour le chauffeur (HT)</span><span class="amt">≈ ${eur(d.montant)}</span></div>
+    <div class="kv"><span>Montant estimé pour le chauffeur (HT${forfaitValide(c) ? ', forfait' : ''})</span><span class="amt">≈ ${eur(d.montant)}</span></div>
+    ${forfaitEnAttente(c) ? `<div class="xs" style="color:var(--org)">Forfait de ${eur(Number(c.forfait.montant))} HT proposé, en attente de validation : la grille s'applique d'ici là.</div>` : ''}
+    ${d.montantPeages ? `<div class="kv"><span>Péages (frais réels, en plus)</span><span>${eur(d.montantPeages)}</span></div>` : ''}
     <div class="xs" style="margin-top:2px">Estimation, susceptible d'être revue (frais d'approche, km confirmés, vérification du superviseur).</div>
     <div class="xs" style="margin:2px 0 8px">${esc(d.montantDetail)}</div>
     ${estFrere ? `
@@ -428,13 +450,23 @@ async function ecranFiche() {
       ${!estChauffeur() ? `<div id="kmmIk" class="g2"><label class="f"><span>Domicile → prise en charge</span><input id="kmmAller" inputmode="decimal"></label>
       <label class="f"><span>Dépose → domicile</span><input id="kmmRetour" inputmode="decimal"></label></div>` : ''}
       <label class="chk"><input type="checkbox" id="kmmOk"> Je confirme ces km</label></div>
+    <div class="card"><label class="chk"><input type="checkbox" id="ficheForfait"${c.forfait ? ' checked' : ''}> Forfait au lieu de la grille</label>
+      <div id="ficheForfaitZone"${c.forfait ? '' : ' hidden'}>
+        <label class="f"><span>Montant du forfait (HT, €)</span><input id="ficheForfaitMt" inputmode="decimal" value="${c.forfait ? esc(String(c.forfait.montant).replace('.', ',')) : ''}"></label>
+        <div class="xs">${estChauffeur() ? 'Le superviseur doit le valider. D\'ici là, la grille s\'applique.' : 'Appliqué tout de suite (tu es superviseur).'} Les péages s'ajoutent ensuite, depuis la course enregistrée.</div></div></div>
     <button class="btn sec" id="calculer">Calculer les km</button>
     <button class="btn" id="enregistrer">Enregistrer la course</button>`;
+  $('#ficheForfait').onchange = (e) => { $('#ficheForfaitZone').hidden = !e.target.checked; };
   $('#calculer').onclick = () => calculer(c);
   const nombre = (id) => { const el = $('#' + id); if (!el) return null; const v = parseFloat(el.value.replace(',', '.')); return Number.isNaN(v) || v < 0 ? null : v; };
   $('#enregistrer').onclick = async () => {
     lireChamps(c);
     if (!c.date || !c.heure || !c.depart || !c.arrivee) return toast('Date, heure, départ et arrivée sont obligatoires.');
+    if ($('#ficheForfait').checked) {
+      const mt = nombreFr($('#ficheForfaitMt').value);
+      if (mt == null || mt === 0) return toast('Saisis le montant du forfait (HT), ou décoche « Forfait ».');
+      c.forfait = { montant: mt, statut: estChauffeur() ? 'propose' : 'valide', par: auteur(), le: new Date().toISOString() };
+    } else delete c.forfait;
     if (Math.abs(new Date(c.date + 'T12:00') - new Date()) > 60 * 86400000 && !(await confirmer(`La date ${new Date(c.date + 'T12:00').toLocaleDateString('fr-FR')} est à plus de 2 mois d'aujourd'hui.\n\nC'est bien la bonne date ?`, { ok: 'Oui, enregistrer', annuler: 'Corriger la date' }))) return;
     let calculOk = c.kmCalcules != null && c._calculPour === c.depart + '|' + c.arrivee;
     if (!calculOk) calculOk = await calculer(c);
@@ -466,6 +498,7 @@ async function ecranFiche() {
     c.creeLe = new Date().toISOString();
     c.historique = [{ le: c.creeLe, par: auteur(), champ: 'Création', avant: '', apres: `depuis ${c.source}` }];
     if (c.kmManuels) c.historique.push({ le: c.creeLe, par: auteur(), champ: 'Km confirmés', avant: '', apres: `${c.kmConfirmes} km saisis à la main (adresse hors liste)` });
+    if (c.forfait) c.historique.push({ le: c.creeLe, par: auteur(), champ: 'Forfait', avant: '', apres: `${eur(c.forfait.montant)} HT ${c.forfait.statut === 'valide' ? 'appliqué' : 'proposé (à valider)'}` });
     await courses.ecrire(c);
     toast('Course enregistrée.');
     etat.onglet = 'courses';
@@ -527,6 +560,8 @@ async function ecranDetail() {
       <button class="btn" id="confirmer" style="margin-top:12px">${c.statut === 'confirmee' ? 'Mettre à jour' : 'Confirmer'}</button>
     </div>
     <div id="resultat">${resultatHtml(c, reg)}</div>
+    ${carteForfait(c)}
+    ${cartePeages(c)}
     <details class="card repli" ${etat.ouvrirModif ? 'open' : ''}><summary><h2>Modifier la course</h2><span class="xs">adresses, date, n°, chauffeur…</span></summary>${champsHtml(c, reg)}
       ${estChauffeur() ? '' : `<label class="f"><span>Frais d'approche (laisser vide = automatique)</span><input name="approcheManuelle" inputmode="decimal" value="${esc(c.approcheManuelle ?? '')}"></label>`}
       <div id="msg"></div>
@@ -564,6 +599,8 @@ async function ecranDetail() {
     toast(dpr ? 'DPR enregistré.' : 'Course confirmée.');
     rendre();
   };
+  brancherForfait(c);
+  brancherPeages(c);
   $('#modifier').onclick = async () => {
     const copie = { ...c };
     lireChamps(copie);
@@ -605,8 +642,170 @@ async function ecranDetail() {
   };
 }
 
+// ---------- Forfait (proposé par le chauffeur, validé par le superviseur) ----------
+
+function carteForfait(c) {
+  if (c.statut === 'annulee' || c.supprimee) return '';
+  const f = c.forfait;
+  const sup = !estChauffeur();
+  const qui = f ? `<div class="xs">${esc(f.par || '')}${f.le ? ' · ' + new Date(f.le).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : ''}</div>` : '';
+  const saisie = (lib, bouton) => `<div id="zoneForfait" hidden>
+      <label class="f"><span>${lib}</span><input id="forfaitMt" inputmode="decimal" placeholder="ex. 45"></label>
+      <button class="btn sec" id="forfaitProposer">${bouton}</button></div>`;
+  let corps;
+  if (!f || f.statut === 'refuse') {
+    corps = `${f ? `<div class="alerte" style="margin-bottom:10px">Forfait de ${eur(Number(f.montant))} HT refusé : la grille s'applique.</div>${qui}` : '<div class="xs" style="margin-bottom:8px">Par défaut, la course suit la grille (km, approche, minimum).</div>'}
+      <label class="chk"><input type="checkbox" id="forfaitCase"> Forfait au lieu de la grille</label>
+      ${saisie('Montant du forfait (HT, €)', sup ? 'Appliquer le forfait' : 'Proposer le forfait au superviseur')}`;
+  } else if (f.statut === 'propose') {
+    corps = `<div class="kv"><span>Forfait proposé</span><span class="amt">${eur(Number(f.montant))} HT</span></div>${qui}
+      <div class="alerte" style="margin:8px 0">En attente de validation du superviseur. D'ici là, la grille s'applique.</div>
+      ${sup ? '<div class="g2"><button class="btn" id="forfaitValider">Valider</button><button class="btn warn" id="forfaitRefuser">Refuser</button></div>'
+    : '<button class="btn sec" id="forfaitRetirer">Retirer ma proposition</button>'}`;
+  } else {
+    corps = `<div class="kv"><span>Forfait validé</span><span class="amt">${eur(Number(f.montant))} HT</span></div>${qui}
+      <div class="xs" style="margin:4px 0 8px">Il remplace la grille pour cette course.</div>
+      ${sup ? '<button class="btn sec" id="forfaitGrille">Revenir à la grille</button>' : `<button class="btn lien" id="forfaitAutre">Proposer un autre montant</button>${saisie('Nouveau montant (HT, €)', 'Proposer ce montant')}`}`;
+  }
+  return `<div class="card" id="carteForfait"><h2>Forfait</h2>${corps}</div>`;
+}
+
+function brancherForfait(c) {
+  const carte = $('#carteForfait'); if (!carte) return;
+  const sup = !estChauffeur();
+  const maintenant = () => new Date().toISOString();
+  const caseF = $('#forfaitCase');
+  if (caseF) caseF.onchange = () => { $('#zoneForfait').hidden = !caseF.checked; if (caseF.checked) $('#forfaitMt').focus(); };
+  if ($('#forfaitAutre')) $('#forfaitAutre').onclick = () => { $('#zoneForfait').hidden = false; $('#forfaitAutre').hidden = true; $('#forfaitMt').focus(); };
+  const ecrire = async (forfait, note, msg) => { await sauver(c, { forfait: () => forfait }, [{ champ: 'Forfait', ...note }]); toast(msg); rendre(); };
+  if ($('#forfaitProposer')) $('#forfaitProposer').onclick = async () => {
+    const mt = nombreFr($('#forfaitMt').value);
+    if (mt == null || mt === 0) return toast('Saisis le montant du forfait (HT).');
+    const f = { montant: mt, statut: sup ? 'valide' : 'propose', par: auteur(), le: maintenant() };
+    await ecrire(f, { avant: c.forfait ? `${eur(Number(c.forfait.montant))} HT` : 'grille', apres: `${eur(mt)} HT ${sup ? 'appliqué' : 'proposé (à valider)'}` },
+      sup ? 'Forfait appliqué.' : 'Forfait proposé au superviseur.');
+  };
+  if ($('#forfaitValider')) $('#forfaitValider').onclick = () => ecrire({ ...c.forfait, statut: 'valide', valideLe: maintenant(), validePar: auteur() },
+    { apres: `${eur(Number(c.forfait.montant))} HT validé` }, 'Forfait validé.');
+  if ($('#forfaitRefuser')) $('#forfaitRefuser').onclick = async () => {
+    if (!(await confirmer(`Refuser le forfait de ${eur(Number(c.forfait.montant))} HT ?\n\nLa course reviendra à la grille.`, { ok: 'Refuser', danger: true }))) return;
+    ecrire({ ...c.forfait, statut: 'refuse', refuseLe: maintenant(), refusePar: auteur() }, { apres: `${eur(Number(c.forfait.montant))} HT refusé, grille appliquée` }, 'Forfait refusé.');
+  };
+  if ($('#forfaitRetirer')) $('#forfaitRetirer').onclick = () => ecrire(null, { avant: `${eur(Number(c.forfait.montant))} HT proposé`, apres: 'proposition retirée, grille' }, 'Proposition retirée.');
+  if ($('#forfaitGrille')) $('#forfaitGrille').onclick = async () => {
+    if (!(await confirmer('Revenir à la grille pour cette course ?\n\nLe forfait reste visible dans l\'historique.', { ok: 'Revenir à la grille' }))) return;
+    ecrire({ ...c.forfait, statut: 'refuse', refuseLe: maintenant(), refusePar: auteur() }, { avant: `${eur(Number(c.forfait.montant))} HT`, apres: 'grille appliquée' }, 'Retour à la grille.');
+  };
+}
+
+// ---------- Péages et justificatifs (photos) ----------
+
+/** Réduit une photo ou une capture (JPEG, ≤ 1600 px, ~600 Ko max) pour la ranger dans la base gratuite. */
+async function compresserImage(fichier) {
+  const url = URL.createObjectURL(fichier);
+  try {
+    const img = await new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ko(new Error('image illisible (format non pris en charge)')); i.src = url; });
+    let cote = 1600, q = 0.72, data = '';
+    for (let essai = 0; essai < 7; essai++) {
+      const k = Math.min(1, cote / Math.max(img.naturalWidth, img.naturalHeight));
+      const cv = document.createElement('canvas');
+      cv.width = Math.max(1, Math.round(img.naturalWidth * k)); cv.height = Math.max(1, Math.round(img.naturalHeight * k));
+      const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height); ctx.drawImage(img, 0, 0, cv.width, cv.height);
+      data = cv.toDataURL('image/jpeg', q);
+      if (data.length <= 600000) return data;
+      cote = Math.round(cote * 0.8); q = Math.max(0.5, q - 0.06);
+    }
+    return data;
+  } finally { URL.revokeObjectURL(url); }
+}
+
+function cartePeages(c) {
+  if (c.supprimee) return '';
+  const actifs = peagesActifs(c), retires = (c.peages || []).filter((p) => p.retire);
+  const ligne = (p) => `<div class="peage" data-peage="${esc(p.id)}">
+      <div class="row"><div class="grow"><b>${eur(Number(p.montant))}</b> ${p.libelle ? `· ${esc(p.libelle)}` : ''}
+        <div class="xs">${esc(p.par || '')}${p.le ? ' · ' + new Date(p.le).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : ''} · ${(p.justifs || []).length ? `${p.justifs.length} justificatif${p.justifs.length > 1 ? 's' : ''}` : '<span style="color:var(--red)">sans justificatif</span>'}</div></div>
+        ${p.retire ? '<span class="pill p-ann">retiré</span>' : `<button class="btn lien" data-retirer="${esc(p.id)}" style="width:auto;min-height:40px">Retirer</button>`}</div>
+      ${(p.justifs || []).length ? `<div class="vignettes">${p.justifs.map((j) => `<button class="vignette" data-justif="${esc(j.id)}" aria-label="Voir le justificatif"><span class="xs">…</span></button>`).join('')}</div>` : ''}
+    </div>`;
+  return `<div class="card" id="cartePeages"><h2>Péages${actifs.length ? ` · ${eur(totalPeages(c))}` : ''}</h2>
+    ${actifs.length ? actifs.map(ligne).join('') : '<div class="xs" style="margin-bottom:8px">Aucun péage sur cette course.</div>'}
+    <div id="zonePeage" hidden>
+      <div class="g2"><label class="f"><span>Montant payé (€)</span><input id="peageMt" inputmode="decimal" placeholder="ex. 4,30"></label>
+      <label class="f"><span>Lieu (optionnel)</span><input id="peageLib" placeholder="ex. A11 Ancenis"></label></div>
+      <div class="xs" style="margin-bottom:6px">Justificatifs : photo du ticket, capture d'écran (télépéage, appli)…</div>
+      <label class="btn sec" style="display:flex;justify-content:center;align-items:center">📷 Ajouter des photos ou captures<input type="file" id="peageFichiers" accept="image/*" multiple hidden></label>
+      <div class="vignettes" id="peageApercu"></div>
+      <button class="btn" id="peageEnreg" style="margin-top:10px">Enregistrer le péage</button>
+    </div>
+    <button class="btn sec" id="peageAjout">+ Ajouter un péage</button>
+    ${retires.length ? `<details class="repli" style="margin-top:8px"><summary><span class="xs">${retires.length} péage${retires.length > 1 ? 's' : ''} retiré${retires.length > 1 ? 's' : ''} (gardé${retires.length > 1 ? 's' : ''})</span></summary>${retires.map(ligne).join('')}</details>` : ''}
+    <div class="xs" style="margin-top:8px">Péages remboursés au prix payé, en plus du montant de la course (sans TVA ajoutée).</div>
+  </div>`;
+}
+
+/** Affiche une image en plein écran (toucher pour fermer). */
+function voirImage(data) {
+  const o = document.createElement('div');
+  o.className = 'plein-ecran';
+  o.innerHTML = `<img alt="Justificatif"><button class="btn sec" style="position:fixed;bottom:16px;left:16px;right:16px;width:auto">Fermer</button>`;
+  o.querySelector('img').src = data;
+  o.onclick = () => o.remove();
+  document.body.appendChild(o);
+}
+
+function brancherPeages(c) {
+  const carte = $('#cartePeages'); if (!carte) return;
+  // vignettes des justificatifs enregistrés (chargées une à une)
+  carte.querySelectorAll('[data-justif]').forEach(async (b) => {
+    const data = await justificatifs.lire({ id: b.dataset.justif, data: ((c.peages || []).flatMap((p) => p.justifs || []).find((j) => j.id === b.dataset.justif) || {}).data });
+    if (!data) { b.innerHTML = '<span class="xs">illisible</span>'; return; }
+    b.innerHTML = ''; const im = new Image(); im.src = data; im.alt = 'Justificatif'; b.appendChild(im);
+    b.onclick = () => voirImage(data);
+  });
+  const photos = [];
+  const apercu = () => {
+    $('#peageApercu').innerHTML = photos.map((d, i) => `<button class="vignette" data-sansphoto="${i}" aria-label="Retirer cette photo"><img src="${d}" alt=""><span class="croix">×</span></button>`).join('');
+    $('#peageApercu').querySelectorAll('[data-sansphoto]').forEach((b) => b.onclick = () => { photos.splice(Number(b.dataset.sansphoto), 1); apercu(); });
+  };
+  $('#peageAjout').onclick = () => { $('#zonePeage').hidden = false; $('#peageAjout').hidden = true; $('#peageMt').focus(); };
+  $('#peageFichiers').onchange = async (e) => {
+    for (const f of [...e.target.files]) {
+      try { photos.push(await compresserImage(f)); } catch (err) { toast(`${f.name} : ${err.message}`); }
+    }
+    e.target.value = ''; apercu();
+  };
+  $('#peageEnreg').onclick = async () => {
+    const mt = nombreFr($('#peageMt').value);
+    if (mt == null || mt === 0) return toast('Saisis le montant du péage.');
+    if (!photos.length && !(await confirmer('Enregistrer ce péage sans justificatif ?\n\nTu pourras le retirer et le ressaisir avec une photo.', { ok: 'Enregistrer sans photo', annuler: 'Ajouter une photo' }))) return;
+    const b = $('#peageEnreg'); b.disabled = true; b.textContent = 'Envoi des photos…';
+    try {
+      const justifs = [];
+      for (const d of photos) justifs.push(await justificatifs.ajouter(c, d));
+      const lib = $('#peageLib').value.trim().slice(0, 80);
+      const p = { id: 'p' + Date.now().toString(36), montant: mt, libelle: lib, justifs, par: auteur(), le: new Date().toISOString() };
+      await sauver(c, { peages: (cur) => [...(cur || []), p] },
+        [{ champ: 'Péage', apres: `+ ${eur(mt)}${lib ? ` (${lib})` : ''}, ${justifs.length} justificatif${justifs.length > 1 ? 's' : ''}` }]);
+      toast('Péage enregistré.');
+      rendre();
+    } catch (err) {
+      b.disabled = false; b.textContent = 'Enregistrer le péage';
+      toast(`Envoi impossible : ${err.message}`);
+    }
+  };
+  carte.querySelectorAll('[data-retirer]').forEach((b) => b.onclick = async () => {
+    const p = (c.peages || []).find((x) => x.id === b.dataset.retirer); if (!p) return;
+    if (!(await confirmer(`Retirer le péage de ${eur(Number(p.montant))} ?\n\nIl ne compte plus, mais reste gardé avec ses justificatifs.`, { ok: 'Retirer', danger: true }))) return;
+    await sauver(c, { peages: (cur) => (cur || []).map((x) => (x.id === p.id ? { ...x, retire: true, retireLe: new Date().toISOString(), retirePar: auteur() } : x)) },
+      [{ champ: 'Péage', avant: `${eur(Number(p.montant))}${p.libelle ? ` (${p.libelle})` : ''}`, apres: 'retiré' }]);
+    toast('Péage retiré.');
+    rendre();
+  });
+}
+
 /** Enregistre des changements en les traçant dans l'historique (rien ne s'efface). */
-async function sauver(c, nouv) {
+async function sauver(c, nouv, notes = []) {
   const reg = reglages();
   const le = new Date().toISOString();
   // Repartir de la version la plus récente : si quelqu'un d'autre a modifié la course entre-temps,
@@ -616,13 +815,20 @@ async function sauver(c, nouv) {
     if (frais) { const garde = {}; for (const k of Object.keys(c)) if (k.startsWith('km') || /Trouv|Score|calculeLe|dansPeriph/.test(k)) garde[k] = c[k]; Object.assign(c, frais, ['depart', 'arrivee', 'chauffeur'].some((k) => k in nouv) ? garde : {}); }
   }
   c.historique = c.historique || [];
-  for (const [k, v] of Object.entries(nouv)) {
+  for (let [k, v] of Object.entries(nouv)) {
     const avant = c[k];
+    // forfait et péages : valeur calculée sur la version la plus récente, historique fourni par l'appelant (notes)
+    if (typeof v === 'function') v = v(avant, c);
+    if ((v && typeof v === 'object') || (avant && typeof avant === 'object')) {
+      if (JSON.stringify(avant ?? null) !== JSON.stringify(v ?? null)) c[k] = v;
+      continue;
+    }
     if (String(avant ?? '') === String(v ?? '')) continue;
     const f = (x) => (typeof x === 'boolean' ? (x ? 'oui' : 'non') : k === 'statut' ? ({ a_confirmer: 'à confirmer', confirmee: 'confirmée', annulee: 'annulée' }[x] || x) : x ?? '');
     c.historique.push({ le, par: auteur(), champ: k, avant: f(avant), apres: f(v) });
     c[k] = v;
   }
+  for (const n of notes) c.historique.push({ le, par: auteur(), avant: '', ...n });
   Object.assign(c, deriver(c, reg));
   await courses.ecrire(c);
 }
@@ -1039,11 +1245,13 @@ async function exporter(type) {
     return;
   }
   const mois = toutes.filter((c) => !c.supprimee && (c.date || '').startsWith(etat.mois)).sort((a, b) => (a.date + a.heure).localeCompare(b.date + b.heure));
-  const col = ['Date', 'Heure', 'N° dossier', 'Assisteur', 'Chauffeur', 'Départ', 'Arrivée', 'Km domicile→PEC', 'Km course', 'Km dépose→domicile', 'Km IK', 'Créneau', 'Approche €', 'Montant HT €', 'DPR', 'Statut'];
+  const col = ['Date', 'Heure', 'N° dossier', 'Assisteur', 'Chauffeur', 'Départ', 'Arrivée', 'Km domicile→PEC', 'Km course', 'Km dépose→domicile', 'Km IK', 'Créneau', 'Approche €', 'Montant HT €', 'DPR', 'Statut', 'Forfait HT €', 'Forfait statut', 'Péages €', 'Nb justificatifs'];
   const num = (x) => (x == null || x === '' ? '' : String(x).replace('.', ','));
   const lignes = mois.map((c) => {
     const d = deriver(c, reg);
-    return [c.date, c.heure, c.ref, c.assisteur, c.chauffeur, c.depart, c.arrivee, num(c.kmAller == null ? null : kmArrondi(c.kmAller)), num(d.kmCourseRetenus), num(c.kmRetour == null ? null : kmArrondi(c.kmRetour)), num(d.kmIk), d.creneau, num(d.approche), num(d.montant), c.dpr ? 'oui' : '', c.statut];
+    return [c.date, c.heure, c.ref, c.assisteur, c.chauffeur, c.depart, c.arrivee, num(c.kmAller == null ? null : kmArrondi(c.kmAller)), num(d.kmCourseRetenus), num(c.kmRetour == null ? null : kmArrondi(c.kmRetour)), num(d.kmIk), d.creneau, num(d.approche), num(d.montant), c.dpr ? 'oui' : '', c.statut,
+      c.forfait ? num(c.forfait.montant) : '', c.forfait ? ({ propose: 'à valider', valide: 'validé', refuse: 'refusé' }[c.forfait.statut] || '') : '',
+      d.montantPeages ? num(d.montantPeages) : '', peagesActifs(c).reduce((t, p) => t + (p.justifs || []).length, 0) || ''];
   });
   const csv = '﻿' + [col, ...lignes].map((l) => l.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(';')).join('\r\n');
   await partager(`courses-${etat.mois}.csv`, csv, 'text/csv');
@@ -1284,33 +1492,49 @@ async function preparerRecap(ch, aaaamm) {
   if (!lst.length) return null;
   const [a, m] = aaaamm.split('-').map(Number);
   const libMois = new Date(a, m - 1, 1).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
-  let totKm = 0, totMontant = 0, nb = 0;
+  let totKm = 0, totMontant = 0, nb = 0, totPeages = 0;
+  const peages = [], aJustifier = [];
   const lignes = lst.map((c) => {
     const d = deriver(c, reg);
     const annulee = c.statut === 'annulee';
-    if (!annulee) { nb++; totKm += d.kmCourseRetenus; totMontant += d.montant; }
+    const dateFr = new Date(c.date + 'T12:00').toLocaleDateString('fr-FR');
+    if (!annulee) {
+      nb++; totKm += d.kmCourseRetenus; totMontant += d.montant; totPeages += d.montantPeages;
+      for (const p of peagesActifs(c)) {
+        peages.push({ date: dateFr, ref: c.ref || '', libelle: p.libelle || '', montant: eur(Number(p.montant)), nbJ: (p.justifs || []).length });
+        (p.justifs || []).forEach((j, k) => aJustifier.push({ ref: j, legende: `Péage ${eur(Number(p.montant))} · ${dateFr}${c.ref ? ' · ' + c.ref : ''}${p.libelle ? ' · ' + p.libelle : ''}${p.justifs.length > 1 ? ` (${k + 1}/${p.justifs.length})` : ''}` }));
+      }
+    }
+    const statut = annulee ? 'Annulée' : c.dpr ? 'DPR (client absent)' : c.statut === 'confirmee' ? 'Confirmée' : 'À confirmer';
     return {
-      date: new Date(c.date + 'T12:00').toLocaleDateString('fr-FR'), heure: c.heure || '', ref: c.ref || '',
+      date: dateFr, heure: c.heure || '', ref: c.ref || '',
       trajet: `${ville(c.depart)} > ${ville(c.arrivee)}`,
-      detail: annulee ? 'Annulée' : c.dpr ? 'DPR (client absent)' : c.statut === 'confirmee' ? 'Confirmée' : 'À confirmer',
-      creneau: d.creneau, km: c.dpr || annulee ? '—' : km(d.kmCourseRetenus), approche: c.dpr || annulee ? '—' : eur(d.approche ?? 0),
+      detail: annulee ? statut : forfaitValide(c) ? `${statut}, forfait` : forfaitEnAttente(c) ? `${statut}, forfait ${eur(Number(c.forfait.montant))} à valider` : statut,
+      creneau: d.creneau, km: c.dpr || annulee ? '—' : km(d.kmCourseRetenus), approche: c.dpr || annulee || forfaitValide(c) ? '—' : eur(d.approche ?? 0),
       montant: annulee ? '—' : eur(d.montant), annulee,
     };
   });
   const so = ch.societe || {};
   const mt = montantsTva(totMontant, ch.tva);
+  totPeages = cents(totPeages);
+  const general = cents((mt.avecTva ? mt.ttc : mt.ht) + totPeages);
+  // photos des justificatifs, ajoutées en annexe du PDF
+  const annexes = [];
+  for (const a of aJustifier) { const data = await justificatifs.lire(a.ref).catch(() => null); annexes.push({ data, legende: a.legende }); }
   const { pdfRecapChauffeur } = await import('./pdfik.js');
   const blob = await pdfRecapChauffeur({
     mois: libMois, edite: new Date().toLocaleDateString('fr-FR'),
     emetteur: { nom: rv.nom, societe: rv.societe, siret: rv.siret },
     chauffeur: { nom: ch.nom, societe: so.nom || '', siret: so.siret || '', immat: (ch.vehicule || {}).immat || '' },
-    lignes, totaux: { nb, km: km(totKm), montant: eur(mt.ht), tva: mt.avecTva ? eur(mt.tva) : null, ttc: mt.avecTva ? eur(mt.ttc) : null },
-    tva: mt.avecTva,
-    tarifs: (mt.avecTva ? 'Chauffeur assujetti à la TVA : TVA de 10 % ajoutée au total HT. ' : 'Chauffeur sans TVA : montants HT, aucune TVA ajoutée. ') + 'Tarifs HT : jour (7 h-20 h) 1,55 €/km, minimum 18,18 € ; nuit 2,16 €/km, minimum 27,27 € ; frais d\'approche selon la distance au centre de Nantes ; DPR = minimum du créneau.',
+    lignes, totaux: { nb, km: km(totKm), montant: eur(mt.ht), tva: mt.avecTva ? eur(mt.tva) : null, ttc: mt.avecTva ? eur(mt.ttc) : null,
+      peages: totPeages ? eur(totPeages) : null, general: eur(general) },
+    tva: mt.avecTva, peages, annexes,
+    tarifs: (mt.avecTva ? 'Chauffeur assujetti à la TVA : TVA de 10 % ajoutée au total HT. ' : 'Chauffeur sans TVA : montants HT, aucune TVA ajoutée. ') + (totPeages ? 'Péages remboursés au prix payé (frais réels, justificatifs en annexe), sans TVA ajoutée. ' : '') + 'Un forfait validé par le donneur d\'ordre remplace la grille. Tarifs HT : jour (7 h-20 h) 1,55 €/km, minimum 18,18 € ; nuit 2,16 €/km, minimum 27,27 € ; frais d\'approche selon la distance au centre de Nantes ; DPR = minimum du créneau.',
   });
+  const pg = totPeages ? `, + péages ${eur(totPeages)}, soit ${eur(general)} au total` : '';
   const resume = mt.avecTva
-    ? `${nb} course${nb > 1 ? 's' : ''}, environ ${eur(mt.ttc)} TTC (${eur(mt.ht)} HT + TVA 10 % ${eur(mt.tva)}) (estimation, susceptible d'être revue)`
-    : `${nb} course${nb > 1 ? 's' : ''}, environ ${eur(mt.ht)} HT, sans TVA (estimation, susceptible d'être revue)`;
+    ? `${nb} course${nb > 1 ? 's' : ''}, environ ${eur(mt.ttc)} TTC (${eur(mt.ht)} HT + TVA 10 % ${eur(mt.tva)})${pg} (estimation, susceptible d'être revue)`
+    : `${nb} course${nb > 1 ? 's' : ''}, environ ${eur(mt.ht)} HT, sans TVA${pg} (estimation, susceptible d'être revue)`;
   return {
     blob, libMois, resume, expediteur: rv.societe || rv.nom || '',
     nom: `recap-${ch.nom.replace(/\s+/g, '-').toLowerCase()}-${aaaamm}.pdf`,

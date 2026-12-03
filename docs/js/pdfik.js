@@ -225,8 +225,9 @@ export async function pdfRecapChauffeur(d) {
   boite(G + w3 + 4, w3, 'Chauffeur', [['Nom', d.chauffeur.nom], ['Société', d.chauffeur.societe], ['SIRET', fr14(d.chauffeur.siret)]]);
   const x3 = G + 2 * (w3 + 4);
   fond(C.marine); doc.roundedRect(x3, y, w3, 24, 2, 2, 'F');
-  police('normal', 8.5); couleur([255, 255, 255]); texte(d.tva ? 'Montant estimé pour le mois (TTC)' : 'Montant estimé pour le mois (HT, sans TVA)', x3 + 4, y + 7);
-  police('bold', 18); texte(d.tva ? d.totaux.ttc : d.totaux.montant, x3 + 4, y + 17);
+  police('normal', 8.5); couleur([255, 255, 255]);
+  texte(d.totaux.peages ? `Montant estimé pour le mois (${d.tva ? 'TTC' : 'HT'} + péages)` : d.tva ? 'Montant estimé pour le mois (TTC)' : 'Montant estimé pour le mois (HT, sans TVA)', x3 + 4, y + 7);
+  police('bold', 18); texte(d.totaux.peages ? d.totaux.general : d.tva ? d.totaux.ttc : d.totaux.montant, x3 + 4, y + 17);
   police('normal', 8.5); texte(`${d.totaux.nb} course${d.totaux.nb > 1 ? 's' : ''} · ${d.totaux.km}`, D - 4, y + 17, { align: 'right' });
   y += 32;
 
@@ -268,6 +269,31 @@ export async function pdfRecapChauffeur(d) {
     police('bold', 9.5); couleur([255, 255, 255]);
     texte('Total TTC', cols[7].x, y + 0.4, { align: 'right' }); texte(d.totaux.ttc, cols[8].x, y + 0.4, { align: 'right' }); y += 6.2;
   }
+  // péages (frais réels, hors TVA ajoutée)
+  if (d.peages && d.peages.length) {
+    y += 4;
+    if (y + 14 > BAS) { doc.addPage(); y = 16; }
+    police('bold', 9.5); couleur(C.marine); texte('PÉAGES (frais réels, justificatifs en annexe)', G, y); y += 5;
+    const cp = [{ x: G + 1.5, l: 'Date' }, { x: G + 21, l: 'N° dossier' }, { x: G + 62, l: 'Lieu' }, { x: G + 172, l: 'Justificatifs' }, { x: D - 1.5, l: 'Montant', a: 'right' }];
+    const teteP = () => { fond(C.marine); doc.rect(G, y - 4, L, 6.5, 'F'); police('bold', 8); couleur([255, 255, 255]); cp.forEach((c) => texte(c.l, c.x, y, { align: c.a || 'left' })); y += 6.5; };
+    teteP();
+    d.peages.forEach((p, i) => {
+      if (y + 6 > BAS) { doc.addPage(); y = 16; teteP(); }
+      if (i % 2) { fond(C.zebre); doc.rect(G, y - 3.8, L, 6.2, 'F'); }
+      police('normal', 8.5); couleur(C.encre);
+      texte(p.date, cp[0].x, y); texte(p.ref, cp[1].x, y); texte(p.libelle || '—', cp[2].x, y);
+      couleur(p.nbJ ? C.encre : C.orange); texte(p.nbJ ? String(p.nbJ) : 'aucun', cp[3].x, y);
+      police('bold', 8.5); couleur(C.encre); texte(p.montant, cp[4].x, y, { align: 'right' });
+      y += 6.2;
+    });
+    if (y + 14 > BAS) { doc.addPage(); y = 16; }
+    fond(C.bleuClair); doc.rect(G, y - 3.8, L, 6.2, 'F');
+    police('bold', 9.5); couleur(C.marine);
+    texte('Total péages', G + 2, y + 0.4); texte(d.totaux.peages, cp[4].x, y + 0.4, { align: 'right' }); y += 7.5;
+    fond(C.marine); doc.rect(G, y - 3.8, L, 6.8, 'F');
+    police('bold', 10); couleur([255, 255, 255]);
+    texte(`Total à régler (courses ${d.tva ? 'TTC' : 'HT'} + péages)`, G + 2, y + 0.8); texte(d.totaux.general, cp[4].x, y + 0.8, { align: 'right' }); y += 6.8;
+  }
   y += 3.8;
   police('normal', 7.5); couleur(C.gris);
   police('bold', 8.5); couleur(C.orange);
@@ -276,6 +302,24 @@ export async function pdfRecapChauffeur(d) {
   const n = doc.splitTextToSize(t(`${d.tarifs} Les courses annulées ne sont pas comptées. Km de course arrondis au km le plus proche.`), L);
   if (y + n.length * 3.4 > BAS) { doc.addPage(); y = 16; }
   doc.text(n, G, y);
+
+  // annexe : photos des justificatifs de péage, deux par page
+  (d.annexes || []).forEach((a, i) => {
+    const gauche = i % 2 === 0;
+    if (gauche) {
+      doc.addPage();
+      police('bold', 11); couleur(C.marine); texte('ANNEXE · JUSTIFICATIFS DE PÉAGE', G, 14);
+    }
+    const x = gauche ? G : G + L / 2 + 3, w = L / 2 - 3, hMax = 170, yImg = 24;
+    police('normal', 8.5); couleur(C.encre);
+    doc.text(doc.splitTextToSize(t(a.legende), w), x, yImg - 3);
+    if (!a.data) { couleur(C.orange); texte('Image indisponible', x, yImg + 6); return; }
+    try {
+      const p = doc.getImageProperties(a.data);
+      const k = Math.min(w / p.width, hMax / p.height);
+      doc.addImage(a.data, 'JPEG', x, yImg, p.width * k, p.height * k);
+    } catch { couleur(C.orange); texte('Image illisible', x, yImg + 6); }
+  });
 
   const nb = doc.getNumberOfPages();
   for (let i = 1; i <= nb; i++) {

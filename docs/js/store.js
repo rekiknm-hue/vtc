@@ -335,6 +335,7 @@ export const chauffeurs = {
     for (const d of s.docs) await fb.setDoc(fb.doc(fb.db, `chauffeurs/${nouvel}/courses`, d.id), d.data());
     const verif = await fb.getDocs(fb.collection(fb.db, `chauffeurs/${nouvel}/courses`));
     if (verif.size < s.size) throw new Error('copie des courses incomplète : ancien lien conservé');
+    for (const d of s.docs) await justificatifs.rattacher(idsJustifs(d.data()), nouvel);
     for (const d of s.docs) await fb.deleteDoc(fb.doc(fb.db, `chauffeurs/${acces}/courses`, d.id));
     await fb.deleteDoc(fb.doc(fb.db, 'chauffeurs', acces));
     await chargerChauffeurs();
@@ -451,7 +452,10 @@ export const courses = {
     const envoi = (async () => {
       await fb.setDoc(fb.doc(fb.db, col, c.id), propre({ ...c, owner }));
       // changement de chauffeur : la course change de dossier (son historique la suit)
-      if (ancien && ancien !== col) await fb.deleteDoc(fb.doc(fb.db, ancien, c.id));
+      if (ancien && ancien !== col) {
+        await fb.deleteDoc(fb.doc(fb.db, ancien, c.id));
+        await justificatifs.rattacher(idsJustifs(c), col.startsWith('chauffeurs/') ? col.split('/')[1] : '');
+      }
     })();
     chemins.set(c.id, col);
     const attente = await Promise.race([envoi.then(() => 'ok'), new Promise((ok) => setTimeout(() => ok('attente'), 2500))]);
@@ -472,6 +476,42 @@ export const courses = {
     return { ajoutees, gardees: liste.length - ajoutees };
   },
 };
+
+// ---------- Justificatifs (photos des péages) ----------
+// Rangés à part dans justificatifs/{id} (une photo par document, compressée) pour ne pas alourdir
+// la liste des courses. La course garde seulement les références { id }. Rien ne s'efface.
+
+const idJustif = () => 'j' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+
+export const justificatifs = {
+  /** Enregistre une photo (image JPEG en data URL) pour la course c. Renvoie la référence à garder dans la course. */
+  async ajouter(c, data) {
+    const id = idJustif();
+    if (session.role === 'local') return { id, data };
+    const owner = session.role === 'chauffeur' ? session.owner : session.uid;
+    const col = collectionPour(c);
+    const acces = col.startsWith('chauffeurs/') ? col.split('/')[1] : '';
+    const envoi = fb.setDoc(fb.doc(fb.db, 'justificatifs', id), { owner, acces, course: c.id, data, creeLe: new Date().toISOString() });
+    // hors réseau : l'écriture part au retour du réseau
+    const r = await Promise.race([envoi.then(() => 'ok'), new Promise((ok) => setTimeout(() => ok('attente'), 4000))]);
+    if (r === 'attente') envoi.catch((e) => window.dispatchEvent(new CustomEvent('erreur-envoi', { detail: e })));
+    return { id };
+  },
+  /** Image d'un justificatif (data URL), ou null si illisible. */
+  async lire(ref) {
+    if (ref.data) return ref.data;
+    if (session.role === 'local') return null;
+    const d = await fb.getDoc(fb.doc(fb.db, 'justificatifs', ref.id)).catch(() => null);
+    return d && d.exists() ? d.data().data : null;
+  },
+  /** Superviseur : rattache les justificatifs d'une course au dossier où elle se trouve (changement de chauffeur ou de lien). */
+  async rattacher(ids, acces) {
+    if (session.role !== 'superviseur') return;
+    for (const id of ids) await fb.setDoc(fb.doc(fb.db, 'justificatifs', id), { acces }, { merge: true }).catch(() => {});
+  },
+};
+
+const idsJustifs = (c) => (c.peages || []).flatMap((p) => (p.justifs || []).map((j) => j.id));
 
 // ---------- Données IK (superviseur) ----------
 // Rangées à côté des réglages, dans espaces/{uid} (champ « ik ») : ajout seul, rien d'existant n'est modifié.
