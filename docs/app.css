@@ -1,6 +1,6 @@
 :root{--bg:#f4f5f8;--ink:#111827;--mut:#6b7280;--line:#e5e7eb;--blue:#1F4FD1;--org:#EA580C;--ok:#16a34a;--red:#b91c1c;--card:#fff}
 *{box-sizing:border-box;min-width:0}
-html,body{height:100%}
+html,body{height:100%;overscroll-behavior-y:none}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,system-ui,sans-serif;display:flex;flex-direction:column;-webkit-tap-highlight-color:transparent}
 .top{position:sticky;top:0;z-index:5;background:var(--bg);padding:calc(env(safe-area-inset-top) + 10px) 16px 8px;display:flex;align-items:center;gap:10px}
 .top h1{font-size:28px;font-weight:800;letter-spacing:-.02em;margin:0;flex:1}

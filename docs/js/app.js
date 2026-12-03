@@ -18,7 +18,11 @@ const estChauffeur = () => session.role === 'chauffeur';
 
 // le mois affiché survit au rechargement de la page (glisser vers le bas), pas à la fermeture de l'onglet
 const moisGarde = (() => { try { const m = sessionStorage.getItem('moisAffiche'); return /^\d{4}-\d{2}$/.test(m || '') ? m : null; } catch { return null; } })();
-let etat = { onglet: 'courses', ecran: 'courses', mois: moisGarde || aujourdhui().slice(0, 7), brouillon: null, idDetail: null };
+// onglet (et course ouverte) gardés aussi au rechargement
+const ouGarde = (() => { try { return JSON.parse(sessionStorage.getItem('ouAffiche') || 'null'); } catch { return null; } })();
+const ECRANS_GARDES = ['courses', 'ik', 'chauffeurs', 'compte', 'detail'];
+let etat = { onglet: 'courses', ecran: 'courses', mois: moisGarde || aujourdhui().slice(0, 7), brouillon: null, idDetail: null,
+  ...(ouGarde && ECRANS_GARDES.includes(ouGarde.ecran) ? { onglet: ouGarde.onglet || 'courses', ecran: ouGarde.ecran, idDetail: ouGarde.idDetail || null } : {}) };
 
 /** Message avec bouton « Annuler » pendant 5 secondes. */
 function toastAnnuler(msg, annuler) {
@@ -30,7 +34,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
-const VERSION = '4.8';
+const VERSION = '4.9';
 const SEUIL = 90; // px de glissement pour supprimer
 // Glisser une course : la supprime ; dans la liste des supprimées, la restaure.
 function activerGlissement(liste, restaurer = false) {
@@ -1947,6 +1951,13 @@ function ecranCode() {
 const texteErreur = (e) => (e && e.code === 'permission-denied' ? 'Accès refusé (droits insuffisants ou accès désactivé). Recharge la page.' : (e && e.message) || String(e));
 window.addEventListener('unhandledrejection', (ev) => { toast('Erreur : ' + texteErreur(ev.reason)); });
 window.addEventListener('hors-ligne', () => setTimeout(() => toast('Pas de réseau : enregistré sur le téléphone, envoi automatique au retour du réseau.'), 2700));
+// Retour sur l'appli (après un passage dans une autre appli) : listes remises à jour sans recharger la page.
+// Le « glisser vers le bas » du navigateur est coupé (il rechargeait toute l'appli).
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !['courses', 'chauffeurs'].includes(etat.ecran)) return;
+  if (document.querySelector('.feuille, #menuAjout') || ['INPUT', 'TEXTAREA', 'SELECT'].includes((document.activeElement || {}).tagName)) return;
+  rendre();
+});
 window.addEventListener('erreur-envoi', (ev) => toast('Envoi refusé : ' + texteErreur(ev.detail)));
 
 let rendu = 0; // numéro du dernier affichage demandé
@@ -1959,6 +1970,8 @@ function rendre() {
   $('#ongletChauffeurs').hidden = estChauffeur();
   if (['ik', 'chauffeurs', 'ficheChauffeur'].includes(etat.ecran) && estChauffeur()) etat.ecran = etat.onglet = 'courses';
   if (etat.ecran !== 'courses') fermerMenu();
+  try { sessionStorage.setItem('ouAffiche', JSON.stringify(ECRANS_GARDES.includes(etat.ecran) ? { onglet: etat.onglet, ecran: etat.ecran, idDetail: etat.ecran === 'detail' ? etat.idDetail : null } : { onglet: etat.onglet, ecran: etat.onglet })); } catch { /* navigation privée */ }
+  document.querySelectorAll('.tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.onglet === etat.onglet)));
   const f = { courses: ecranCourses, ajouter: ecranAjouter, fiche: ecranFiche, detail: ecranDetail, compte: ecranCompte, chauffeurs: ecranChauffeurs, ik: ecranIk, ficheChauffeur: ecranFicheChauffeur }[etat.ecran];
   Promise.resolve(f()).catch((e) => { vue.innerHTML = `<div class="alerte erreur">Erreur : ${esc(e.message)}</div>`; });
 }
