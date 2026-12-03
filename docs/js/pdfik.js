@@ -207,7 +207,7 @@ export async function pdfRecapChauffeur(d) {
   fond(C.marine); doc.rect(0, 0, 297, 26, 'F');
   couleur([255, 255, 255]); police('bold', 15); texte('RÉCAPITULATIF MENSUEL DES COURSES', G, 12);
   police('normal', 10); texte(`${d.chauffeur.nom} · ${d.mois}`, G, 20);
-  police('normal', 9); texte(`Montants HT estimés · édité le ${d.edite}`, D, 12, { align: 'right' });
+  police('normal', 9); texte(`${d.tva ? 'Montants HT + TVA 10 %' : 'Montants HT, sans TVA'} · édité le ${d.edite}`, D, 12, { align: 'right' });
   let y = 34;
 
   const boite = (x, w, titre, paires) => {
@@ -225,15 +225,15 @@ export async function pdfRecapChauffeur(d) {
   boite(G + w3 + 4, w3, 'Chauffeur', [['Nom', d.chauffeur.nom], ['Société', d.chauffeur.societe], ['SIRET', fr14(d.chauffeur.siret)]]);
   const x3 = G + 2 * (w3 + 4);
   fond(C.marine); doc.roundedRect(x3, y, w3, 24, 2, 2, 'F');
-  police('normal', 8.5); couleur([255, 255, 255]); texte('Montant estimé pour le mois (HT)', x3 + 4, y + 7);
-  police('bold', 18); texte(d.totaux.montant, x3 + 4, y + 17);
+  police('normal', 8.5); couleur([255, 255, 255]); texte(d.tva ? 'Montant estimé pour le mois (TTC)' : 'Montant estimé pour le mois (HT, sans TVA)', x3 + 4, y + 7);
+  police('bold', 18); texte(d.tva ? d.totaux.ttc : d.totaux.montant, x3 + 4, y + 17);
   police('normal', 8.5); texte(`${d.totaux.nb} course${d.totaux.nb > 1 ? 's' : ''} · ${d.totaux.km}`, D - 4, y + 17, { align: 'right' });
   y += 32;
 
   const cols = [
     { x: G + 1.5, l: 'Date' }, { x: G + 21, l: 'Heure' }, { x: G + 34, l: 'N° dossier' }, { x: G + 62, l: 'Trajet' },
     { x: G + 140, l: 'Statut' }, { x: G + 172, l: 'Créneau' },
-    { x: D - 52, l: 'Km', a: 'right' }, { x: D - 28, l: 'Approche', a: 'right' }, { x: D - 1.5, l: 'Montant estimé', a: 'right' },
+    { x: D - 52, l: 'Km', a: 'right' }, { x: D - 28, l: 'Approche', a: 'right' }, { x: D - 1.5, l: 'Montant HT', a: 'right' },
   ];
   const enTete = () => {
     fond(C.marine); doc.rect(G, y - 4, L, 6.5, 'F');
@@ -259,8 +259,16 @@ export async function pdfRecapChauffeur(d) {
   fond(C.bleuClair); doc.rect(G, y - 3.8, L, 6.2, 'F');
   police('bold', 9.5); couleur(C.marine);
   texte(`Total : ${d.totaux.nb} course${d.totaux.nb > 1 ? 's' : ''}`, G + 2, y + 0.4);
-  texte(d.totaux.km, cols[6].x, y + 0.4, { align: 'right' }); texte(d.totaux.montant, cols[8].x, y + 0.4, { align: 'right' });
-  y += 10;
+  texte(d.totaux.km, cols[6].x, y + 0.4, { align: 'right' }); texte(d.totaux.montant + (d.tva ? ' HT' : ''), cols[8].x, y + 0.4, { align: 'right' });
+  y += 6.2;
+  if (d.tva) {
+    police('normal', 9); couleur(C.encre);
+    texte('TVA 10 %', cols[7].x, y + 0.4, { align: 'right' }); texte(d.totaux.tva, cols[8].x, y + 0.4, { align: 'right' }); y += 5.5;
+    fond(C.marine); doc.rect(cols[7].x - 24, y - 3.8, cols[8].x - cols[7].x + 25.5, 6.2, 'F');
+    police('bold', 9.5); couleur([255, 255, 255]);
+    texte('Total TTC', cols[7].x, y + 0.4, { align: 'right' }); texte(d.totaux.ttc, cols[8].x, y + 0.4, { align: 'right' }); y += 6.2;
+  }
+  y += 3.8;
   police('normal', 7.5); couleur(C.gris);
   police('bold', 8.5); couleur(C.orange);
   texte("Montants indicatifs : il s'agit d'une estimation, susceptible d'être revue (frais d'approche, km confirmés, vérification du donneur d'ordre).", G, y); y += 5;

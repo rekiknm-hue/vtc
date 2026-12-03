@@ -28,7 +28,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
-const VERSION = '4.5';
+const VERSION = '4.6';
 const SEUIL = 90; // px de glissement pour supprimer
 // Glisser une course : la supprime ; dans la liste des supprimées, la restaure.
 function activerGlissement(liste, restaurer = false) {
@@ -210,12 +210,12 @@ async function ecranCourses() {
   else if (aConfirmer && !etat.voirSupprimees) html += `<button class="alerte bandeau" id="filtreAC">${aConfirmer} course${aConfirmer > 1 ? 's' : ''} à confirmer (km réels ou DPR) · <b>Les voir ›</b></button>`;
   const totalDu = Object.values(parChauffeur).reduce((t, x) => t + x.montant, 0);
   html += `<div class="card"><div class="row"><div>${estChauffeur()
-    ? `<div class="xs">Montant estimé ce mois (HT)</div><div class="big">≈ ${eur(Math.round(totalDu * 100) / 100)}</div>`
+    ? (session.tva ? `<div class="xs">Montant estimé ce mois (TTC, TVA 10 %)</div><div class="big">≈ ${eur(montantsTva(totalDu, true).ttc)}</div><div class="xs">dont ${eur(montantsTva(totalDu, true).ht)} HT</div>` : `<div class="xs">Montant estimé ce mois (HT)</div><div class="big">≈ ${eur(Math.round(totalDu * 100) / 100)}</div>`)
     : `<div class="xs">Km IK du mois (${esc(reg.frere)})</div><div class="big">${km(Math.round(kmIkMois * 10) / 10)}</div>`}</div>
     <div style="text-align:right"><div class="xs">Courses</div><div class="big">${mois.filter((c) => c.statut !== 'annulee').length}</div></div></div>`;
   const noms = Object.keys(parChauffeur);
   if (noms.length && !estChauffeur()) {
-    html += `<div style="margin-top:8px">` + noms.map((n) => `<div class="kv"><span>${esc(n)} · ${parChauffeur[n].nb} course${parChauffeur[n].nb > 1 ? 's' : ''}</span><span>≈ ${eur(Math.round(parChauffeur[n].montant * 100) / 100)} HT</span></div>`).join('') + `<div class="xs" style="margin-top:6px">Montants des chauffeurs : estimations, susceptibles d'être revues.</div></div>`;
+    html += `<div style="margin-top:8px">` + noms.map((n) => `<div class="kv"><span>${esc(n)} · ${parChauffeur[n].nb} course${parChauffeur[n].nb > 1 ? 's' : ''}</span><span>${(() => { const f = ficheDe(n); const mt = montantsTva(parChauffeur[n].montant, f && f.tva); return mt.avecTva ? `≈ ${eur(mt.ttc)} TTC` : `≈ ${eur(mt.ht)} HT`; })()}</span></div>`).join('') + `<div class="xs" style="margin-top:6px">Montants des chauffeurs : estimations, susceptibles d'être revues.</div></div>`;
   }
   html += `</div>`;
 
@@ -675,7 +675,7 @@ function ecranChauffeurs() {
       <button class="ch-tete" data-fiche="${esc(ch.acces)}">
         <span class="avatar">${esc((ch.prenom || ch.nom || '?').trim().charAt(0).toUpperCase())}</span>
         <span class="grow"><b>${esc(ch.nom)}</b><span class="xs">${sousTitre(ch)}</span></span>
-        <span>${ch.actif ? `${ch.compte ? '<span class="pill p-ok">compte ✓</span>' : '<span class="pill p-todo">invité</span>'}${ch.siret && !ch.siretVerifie ? ' <span class="pill p-todo">SIRET ?</span>' : ''}` : '<span class="pill p-ann">désactivé</span>'}</span>
+        <span>${ch.actif ? `${ch.compte ? '<span class="pill p-ok">compte ✓</span>' : '<span class="pill p-todo">invité</span>'}${ch.siret && !ch.siretVerifie ? ' <span class="pill p-todo">SIRET ?</span>' : ''}${ch.tva ? ' <span class="pill p-ok">TVA 10 %</span>' : ''}` : '<span class="pill p-ann">désactivé</span>'}</span>
       </button>
       <div class="ch-actions"><button class="btn" data-recap="${esc(ch.acces)}">Envoyer le récap</button></div>
       <div class="ch-actions">
@@ -1133,7 +1133,9 @@ function ecranFicheChauffeur() {
       ${champSociete('f', so.siret ?? '')}
       <div id="resSiret">${verif ? resultatSiret(verif, so.siret) : ''}</div>
       <label class="f"><span>Nom de la société</span><input id="fSociete" value="${esc(so.nom ?? '')}"></label>
-      <label class="f"><span>Adresse de la société</span><input id="fAdrSoc" value="${esc(so.adresse ?? '')}"></label></div>
+      <label class="f"><span>Adresse de la société</span><input id="fAdrSoc" value="${esc(so.adresse ?? '')}"></label>
+      <label class="f"><span>TVA</span><select id="fTva"><option value="0"${ch.tva ? '' : ' selected'}>Sans TVA : montants HT (micro-entreprise, franchise)</option><option value="1"${ch.tva ? ' selected' : ''}>Avec TVA : HT + 10 % (TTC)</option></select></label>
+      <div class="xs">Les tarifs saisis sont HT. « Avec TVA » ajoute 10 % au total du récap mensuel.</div></div>
     <div id="msg"></div>
     <button class="btn" id="enregFiche">Enregistrer la fiche</button>
     <div class="card" style="margin-top:16px"><h2>Récap du mois</h2>
@@ -1182,6 +1184,7 @@ function ecranFicheChauffeur() {
       societe: { nom: $('#fSociete').value.trim(), siret, adresse: $('#fAdrSoc').value.trim() },
       siretVerifie: !!(derniere && derniere.trouve && derniere.siret === siret && derniere.actif),
       siretVerif: derniere && derniere.siret === siret ? derniere : null,
+      tva: $('#fTva').value === '1',
     };
     try {
       await gestionChauffeurs.maj(ch.acces, champs);
@@ -1267,6 +1270,12 @@ async function coursesDuChauffeur(ch, aaaamm) {
     .sort((a, b) => (a.date + a.heure).localeCompare(b.date + b.heure));
 }
 
+/** TVA des chauffeurs : les tarifs sont HT ; un chauffeur « avec TVA » facture HT + 10 %. */
+const TAUX_TVA = 0.10;
+const cents = (x) => Math.round(x * 100) / 100;
+function montantsTva(ht, avecTva) { const h = cents(ht); const t = avecTva ? cents(h * TAUX_TVA) : 0; return { ht: h, tva: t, ttc: cents(h + t), avecTva: !!avecTva }; }
+const ficheDe = (nom) => (gestionChauffeurs.liste() || []).find((x) => x.nom === nom);
+
 /** Récap mensuel d'un chauffeur : fabrique le PDF et le texte d'accompagnement (null si aucune course). */
 async function preparerRecap(ch, aaaamm) {
   const reg = reglages();
@@ -1289,15 +1298,19 @@ async function preparerRecap(ch, aaaamm) {
     };
   });
   const so = ch.societe || {};
+  const mt = montantsTva(totMontant, ch.tva);
   const { pdfRecapChauffeur } = await import('./pdfik.js');
   const blob = await pdfRecapChauffeur({
     mois: libMois, edite: new Date().toLocaleDateString('fr-FR'),
     emetteur: { nom: rv.nom, societe: rv.societe, siret: rv.siret },
     chauffeur: { nom: ch.nom, societe: so.nom || '', siret: so.siret || '', immat: (ch.vehicule || {}).immat || '' },
-    lignes, totaux: { nb, km: km(totKm), montant: eur(Math.round(totMontant * 100) / 100) },
-    tarifs: 'Tarifs HT : jour (7 h-20 h) 1,55 €/km, minimum 18,18 € ; nuit 2,16 €/km, minimum 27,27 € ; frais d\'approche selon la distance au centre de Nantes ; DPR = minimum du créneau.',
+    lignes, totaux: { nb, km: km(totKm), montant: eur(mt.ht), tva: mt.avecTva ? eur(mt.tva) : null, ttc: mt.avecTva ? eur(mt.ttc) : null },
+    tva: mt.avecTva,
+    tarifs: (mt.avecTva ? 'Chauffeur assujetti à la TVA : TVA de 10 % ajoutée au total HT. ' : 'Chauffeur sans TVA : montants HT, aucune TVA ajoutée. ') + 'Tarifs HT : jour (7 h-20 h) 1,55 €/km, minimum 18,18 € ; nuit 2,16 €/km, minimum 27,27 € ; frais d\'approche selon la distance au centre de Nantes ; DPR = minimum du créneau.',
   });
-  const resume = `${nb} course${nb > 1 ? 's' : ''}, environ ${eur(Math.round(totMontant * 100) / 100)} HT (estimation, susceptible d'être revue)`;
+  const resume = mt.avecTva
+    ? `${nb} course${nb > 1 ? 's' : ''}, environ ${eur(mt.ttc)} TTC (${eur(mt.ht)} HT + TVA 10 % ${eur(mt.tva)}) (estimation, susceptible d'être revue)`
+    : `${nb} course${nb > 1 ? 's' : ''}, environ ${eur(mt.ht)} HT, sans TVA (estimation, susceptible d'être revue)`;
   return {
     blob, libMois, resume, expediteur: rv.societe || rv.nom || '',
     nom: `recap-${ch.nom.replace(/\s+/g, '-').toLowerCase()}-${aaaamm}.pdf`,

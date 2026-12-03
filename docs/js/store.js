@@ -122,7 +122,7 @@ async function ouvrirChauffeurCompte(user) {
   const fiches = s.docs.map((d) => ({ acces: d.id, ...d.data() }));
   const f = fiches.find((x) => x.actif && !x.supprime);
   if (!f) { session.desactive = fiches.length > 0; return; }
-  Object.assign(session, { role: 'chauffeur', acces: f.acces, nom: f.nom, owner: f.owner });
+  Object.assign(session, { role: 'chauffeur', acces: f.acces, nom: f.nom, owner: f.owner, tva: !!f.tva });
   localStorage.removeItem('codeChauffeur'); localStorage.removeItem('lienChauffeur');
   localStorage.setItem('reglages', JSON.stringify({ ...reglages(), centre: f.centre || DEFAUTS.centre, rayonPeriph: f.rayonPeriph || DEFAUTS.rayonPeriph, frere: f.frere || 'Moi', domicile: null }));
 }
@@ -249,7 +249,7 @@ export async function ouvrirChauffeur(lien, code) {
   if (!d.exists()) throw new Error('Code incorrect.');
   const f = d.data();
   if (!f.actif) throw new Error('Ce lien a été désactivé. Demande un nouveau lien.');
-  Object.assign(session, { role: 'chauffeur', uid: fb.auth.currentUser.uid, acces, nom: f.nom, owner: f.owner, chauffeurs: [] });
+  Object.assign(session, { role: 'chauffeur', uid: fb.auth.currentUser.uid, acces, nom: f.nom, owner: f.owner, tva: !!f.tva, chauffeurs: [] });
   localStorage.setItem('codeChauffeur', code);
   localStorage.setItem('lienChauffeur', lien);
   localStorage.setItem('reglages', JSON.stringify({ ...reglages(), centre: f.centre || DEFAUTS.centre, rayonPeriph: f.rayonPeriph || DEFAUTS.rayonPeriph, frere: f.frere || 'Moi', domicile: null }));
