@@ -3,11 +3,20 @@
 
 export const TARIFS = {
   jour: { prixKm: 1.55, minimum: 18.18 }, // prise en charge de 7 h à 20 h
-  nuit: { prixKm: 2.16, minimum: 27.27 }, // prise en charge de 20 h à 7 h
+  nuit: { prixKm: 2.16, minimum: 27.27 }, // prise en charge de 20 h à 7 h, et tout le dimanche
 };
 
-/** Créneau selon l'heure de prise en charge « HH:MM ». */
-export function creneau(hhmm) {
+/** true si la date « AAAA-MM-JJ » (jour de la prise en charge, heure de Paris) est un dimanche. */
+export function estDimanche(date) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(date || ''));
+  if (!m) return false;
+  return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).getUTCDay() === 0;
+}
+
+/** Créneau selon l'heure de prise en charge « HH:MM » et, si donnée, sa date « AAAA-MM-JJ ».
+ *  Dimanche de 00 h 00 à 23 h 59 : tarif nuit toute la journée (décision Naïm 13/12). */
+export function creneau(hhmm, date) {
+  if (estDimanche(date)) return 'nuit';
   const h = parseInt(String(hhmm || '').slice(0, 2), 10);
   if (Number.isNaN(h)) return 'jour';
   return h >= 7 && h < 20 ? 'jour' : 'nuit';
@@ -35,15 +44,16 @@ const fr = (x) => String(x).replace('.', ',');
  * = le plus grand de (frais d'approche + km de course × prix au km) et du minimum du créneau.
  * DPR : minimum du créneau seul, sans frais d'approche.
  */
-export function montantChauffeur({ heure, kmCourse, approche, dpr }) {
-  const c = creneau(heure);
+export function montantChauffeur({ heure, date, kmCourse, approche, dpr }) {
+  const c = creneau(heure, date);
   const t = TARIFS[c];
-  if (dpr) return { creneau: c, montant: t.minimum, detail: 'DPR : minimum du créneau' };
+  const dim = estDimanche(date) ? ' (dimanche)' : '';
+  if (dpr) return { creneau: c, montant: t.minimum, detail: 'DPR : minimum du créneau' + dim };
   const km = Number(kmCourse) || 0;
   const app = Number(approche) || 0;
   const calcule = arrondi(app + km * t.prixKm);
-  if (calcule < t.minimum) return { creneau: c, montant: t.minimum, detail: `minimum ${c}` };
-  return { creneau: c, montant: calcule, detail: `${fr(app)} € + ${fr(km)} km × ${fr(t.prixKm)} €` };
+  if (calcule < t.minimum) return { creneau: c, montant: t.minimum, detail: `minimum ${c}${dim}` };
+  return { creneau: c, montant: calcule, detail: `${fr(app)} € + ${fr(km)} km × ${fr(t.prixKm)} €${dim}` };
 }
 
 /** Km arrondis au km le plus proche (décision Naïm 02/12) : ,0 à ,4 → en dessous ; ,5 à ,9 → au-dessus. */

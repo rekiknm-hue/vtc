@@ -64,3 +64,19 @@ test('barème IK selon la puissance fiscale (2025-2026)', async () => {
   assert.equal(baremeIk(10000, ''), 4965);     // vide → 5 CV
   assert.equal(cvBareme('2'), 3);
 });
+
+test('dimanche : tarif nuit toute la journée (décision 13/12)', () => {
+  // 13/12/2026 = dimanche ; 12/12 = samedi ; 14/12 = lundi
+  assert.equal(creneau('10:00', '2026-12-13'), 'nuit');
+  assert.equal(creneau('00:00', '2026-12-13'), 'nuit');
+  assert.equal(creneau('23:59', '2026-12-13'), 'nuit');
+  assert.equal(creneau('10:00', '2026-12-12'), 'jour');
+  assert.equal(creneau('19:59', '2026-12-12'), 'jour');
+  assert.equal(creneau('20:00', '2026-12-12'), 'nuit');
+  assert.equal(creneau('07:00', '2026-12-14'), 'jour');
+  assert.equal(creneau('10:00', ''), 'jour'); // sans date : règle horaire seule
+  assert.equal(montantChauffeur({ heure: '10:00', date: '2026-12-13', kmCourse: 20, approche: 7 }).montant, 50.2);
+  assert.equal(montantChauffeur({ heure: '10:00', date: '2026-12-13', kmCourse: 5, approche: 5 }).montant, 27.27);
+  assert.equal(montantChauffeur({ heure: '10:00', date: '2026-12-13', dpr: true }).montant, 27.27);
+  assert.equal(montantChauffeur({ heure: '10:00', date: '2026-12-14', kmCourse: 20, approche: 7 }).montant, 38);
+});

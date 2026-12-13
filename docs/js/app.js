@@ -34,7 +34,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
-const VERSION = '4.9';
+const VERSION = '5.0';
 const SEUIL = 90; // px de glissement pour supprimer
 // Glisser une course : la supprime ; dans la liste des supprimées, la restaure.
 function activerGlissement(liste, restaurer = false) {
@@ -134,12 +134,12 @@ function deriver(c, reg) {
   const fa = c.approcheManuelle != null && c.approcheManuelle !== ''
     ? { montant: Number(c.approcheManuelle), note: 'saisi à la main' }
     : fraisApproche(c.dansPeriph, c.kmCentre);
-  let m = montantChauffeur({ heure: c.heure, kmCourse: kmC, approche: fa.montant, dpr: c.dpr });
+  let m = montantChauffeur({ heure: c.heure, date: c.date, kmCourse: kmC, approche: fa.montant, dpr: c.dpr });
   // forfait validé par le superviseur : il remplace la grille
   if (forfaitValide(c)) m = { ...m, montant: Number(c.forfait.montant), detail: 'forfait validé (au lieu de la grille)' };
   const estFrere = !estChauffeur() && (c._frere != null ? c._frere : (!c.chauffeur || c.chauffeur === reg.frere));
   return {
-    creneau: creneau(c.heure),
+    creneau: creneau(c.heure, c.date),
     kmCourseRetenus: kmC,
     approche: fa.montant,
     approcheNote: fa.note,
@@ -1536,7 +1536,7 @@ async function preparerRecap(ch, aaaamm) {
     lignes, totaux: { nb, km: km(totKm), montant: eur(mt.ht), tva: mt.avecTva ? eur(mt.tva) : null, ttc: mt.avecTva ? eur(mt.ttc) : null,
       peages: totPeages ? eur(totPeages) : null, general: eur(general) },
     tva: mt.avecTva, peages, annexes,
-    tarifs: (mt.avecTva ? 'Chauffeur assujetti à la TVA : TVA de 10 % ajoutée au total HT. ' : 'Chauffeur sans TVA : montants HT, aucune TVA ajoutée. ') + (totPeages ? 'Péages remboursés au prix payé (frais réels, justificatifs en annexe), sans TVA ajoutée. ' : '') + 'Un forfait validé par le donneur d\'ordre remplace la grille. Tarifs HT : jour (7 h-20 h) 1,55 €/km, minimum 18,18 € ; nuit 2,16 €/km, minimum 27,27 € ; frais d\'approche selon la distance au centre de Nantes ; DPR = minimum du créneau.',
+    tarifs: (mt.avecTva ? 'Chauffeur assujetti à la TVA : TVA de 10 % ajoutée au total HT. ' : 'Chauffeur sans TVA : montants HT, aucune TVA ajoutée. ') + (totPeages ? 'Péages remboursés au prix payé (frais réels, justificatifs en annexe), sans TVA ajoutée. ' : '') + 'Un forfait validé par le donneur d\'ordre remplace la grille. Tarifs HT : jour (7 h-20 h) 1,55 €/km, minimum 18,18 € ; nuit (20 h-7 h et tout le dimanche) 2,16 €/km, minimum 27,27 € ; frais d\'approche selon la distance au centre de Nantes ; DPR = minimum du créneau.',
   });
   const pg = totPeages ? `, + péages ${eur(totPeages)}, soit ${eur(general)} au total` : '';
   const resume = mt.avecTva
