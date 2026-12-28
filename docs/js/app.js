@@ -34,7 +34,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
-const VERSION = '5.0';
+const VERSION = '5.1';
 const SEUIL = 90; // px de glissement pour supprimer
 // Glisser une course : la supprime ; dans la liste des supprimées, la restaure.
 function activerGlissement(liste, restaurer = false) {
@@ -438,6 +438,19 @@ function lireChamps(c) {
   });
 }
 
+// Encadré « Km saisis à la main » de la fiche : ouvert à l'enregistrement si une adresse pose problème,
+// refermé dès qu'un calcul réussit avec deux adresses sûres.
+const KM_HORS_LISTE = "Adresse hors liste : les km ne peuvent pas être calculés. Saisis-les d'après le compteur ou le GPS, puis confirme.";
+const KM_PEU_SURS = "Adresse reconnue sans certitude : les km calculés sont peut-être faux. Choisis l'adresse dans la liste proposée puis recalcule, ou saisis les km et confirme.";
+const adressePeuSure = (c) => [c.departScore, c.arriveeScore].some((sc) => sc != null && sc < 0.6);
+function fermerKmMain() {
+  const bloc = $('#kmMain');
+  if (!bloc) return;
+  bloc.hidden = true;
+  // la confirmation valait pour les anciennes adresses : à refaire si l'encadré se rouvre
+  bloc.querySelectorAll('input').forEach((i) => { if (i.type === 'checkbox') i.checked = false; else i.value = ''; });
+}
+
 async function ecranFiche() {
   const c = etat.brouillon;
   const reg = reglages();
@@ -452,7 +465,7 @@ async function ecranFiche() {
     <div id="resultat">${resultatHtml(c, reg)}</div>
     <div id="msg"></div>
     <div class="card" id="kmMain" hidden><h2>Km saisis à la main</h2>
-      <div class="alerte" style="margin-bottom:10px">Adresse hors liste : les km ne peuvent pas être calculés. Saisis-les d'après le compteur ou le GPS, puis confirme.</div>
+      <div class="alerte" style="margin-bottom:10px">${KM_HORS_LISTE}</div>
       <label class="f"><span>Km de la course (prise en charge → dépose)</span><input id="kmmCourse" inputmode="decimal"></label>
       ${!estChauffeur() ? `<div id="kmmIk" class="g2"><label class="f"><span>Domicile → prise en charge</span><input id="kmmAller" inputmode="decimal"></label>
       <label class="f"><span>Dépose → domicile</span><input id="kmmRetour" inputmode="decimal"></label></div>` : ''}
@@ -478,14 +491,15 @@ async function ecranFiche() {
     let calculOk = c.kmCalcules != null && c._calculPour === c.depart + '|' + c.arrivee;
     if (!calculOk) calculOk = await calculer(c);
     // Adresse absente de la liste (introuvable ou reconnue avec peu de certitude) : km saisis et confirmés à la main
-    const horsListe = !calculOk || [c.departScore, c.arriveeScore].some((sc) => sc != null && sc < 0.6);
+    const horsListe = !calculOk || adressePeuSure(c);
     const bloc = $('#kmMain');
     const frere = !estChauffeur() && (!c.chauffeur || c.chauffeur === reg.frere);
-    if (!horsListe) { bloc.hidden = true; c.kmManuels = false; }
+    if (!horsListe) { fermerKmMain(); c.kmManuels = false; }
     else {
       if ($('#kmmIk')) $('#kmmIk').hidden = !frere;
       if (bloc.hidden) {
         bloc.hidden = false; $('#msg').innerHTML = '';
+        bloc.querySelector('.alerte').textContent = calculOk ? KM_PEU_SURS : KM_HORS_LISTE;
         bloc.scrollIntoView({ behavior: 'smooth', block: 'center' });
         if (!navigator.onLine) {
           bloc.querySelector('.alerte').textContent = 'Pas de réseau : les km ne peuvent pas être calculés. Réessaie « Enregistrer » dès que le réseau revient, ou saisis les km à la main.';
@@ -523,6 +537,8 @@ async function calculer(c) {
     await calculerTrajets(c, reg);
     c._calculPour = c.depart + '|' + c.arrivee;
     if (msg) msg.innerHTML = '';
+    if (!adressePeuSure(c)) fermerKmMain();
+    else if ($('#kmMain')) $('#kmMain .alerte').textContent = KM_PEU_SURS;
     return true;
   } catch (e) {
     if (msg) msg.innerHTML = `<div class="alerte erreur">${esc(e.message)} ${/introuvable/.test(e.message) ? 'Corrige l\'adresse puis relance.' : ''}</div>`;
