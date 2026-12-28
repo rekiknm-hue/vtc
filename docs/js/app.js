@@ -4,7 +4,7 @@ import { creneau, fraisApproche, montantChauffeur, kmIk, kmCourseRetenus, kmArro
 import { geocoder, distanceRoute, suggestions } from './geo.js';
 import { siretValide, chiffresSiret, formaterImmat, rechercherEntreprises } from './entreprise.js';
 import { importerUber, releve, periodeMois, periodeAnnee, decaler, lignesBareme } from './ik.js';
-import { courses, reglages, enregistrerReglages, nouvelId, session, partage, demarrer, connexion, motDePasseOublie, deconnexion, ouvrirChauffeur, chauffeurs as gestionChauffeurs, ik as donneesIk, oublierLien, creerCompteChauffeur, rattacher, afficherCode, normaliserCode, inviterSuperviseur, supprimerMonCompte, justificatifs, ESPACE, RACINE, allerEspace, changerEspace } from './store.js';
+import { courses, reglages, enregistrerReglages, nouvelId, session, partage, demarrer, connexion, motDePasseOublie, deconnexion, ouvrirChauffeur, chauffeurs as gestionChauffeurs, ik as donneesIk, oublierLien, creerCompteChauffeur, rattacher, afficherCode, normaliserCode, inviterSuperviseur, supprimerMonCompte, justificatifs, ESPACE, RACINE, allerEspace, entrerDansEspace, changerEspace } from './store.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const vue = $('#vue');
@@ -17,12 +17,16 @@ const auteur = () => (session.role === 'chauffeur' ? session.nom : 'Superviseur'
 const estChauffeur = () => session.role === 'chauffeur';
 
 // le mois affiché survit au rechargement de la page (glisser vers le bas), pas à la fermeture de l'onglet
-const moisGarde = (() => { try { const m = sessionStorage.getItem(`moisAffiche${ESPACE}`); return /^\d{4}-\d{2}$/.test(m || '') ? m : null; } catch { return null; } })();
+const moisGarde = () => { try { const m = sessionStorage.getItem(`moisAffiche${ESPACE}`); return /^\d{4}-\d{2}$/.test(m || '') ? m : null; } catch { return null; } };
 // onglet (et course ouverte) gardés aussi au rechargement
-const ouGarde = (() => { try { return JSON.parse(sessionStorage.getItem(`ouAffiche${ESPACE}`) || 'null'); } catch { return null; } })();
+const ouGarde = () => { try { return JSON.parse(sessionStorage.getItem(`ouAffiche${ESPACE}`) || 'null'); } catch { return null; } };
 const ECRANS_GARDES = ['courses', 'ik', 'chauffeurs', 'compte', 'detail'];
-let etat = { onglet: 'courses', ecran: 'courses', mois: moisGarde || aujourdhui().slice(0, 7), brouillon: null, idDetail: null,
-  ...(ouGarde && ECRANS_GARDES.includes(ouGarde.ecran) ? { onglet: ouGarde.onglet || 'courses', ecran: ouGarde.ecran, idDetail: ouGarde.idDetail || null } : {}) };
+function etatInitial() {
+  const ou = ouGarde();
+  return { onglet: 'courses', ecran: 'courses', mois: moisGarde() || aujourdhui().slice(0, 7), brouillon: null, idDetail: null,
+    ...(ou && ECRANS_GARDES.includes(ou.ecran) ? { onglet: ou.onglet || 'courses', ecran: ou.ecran, idDetail: ou.idDetail || null } : {}) };
+}
+let etat = etatInitial();
 
 /** Message avec bouton « Annuler » pendant 5 secondes. */
 function toastAnnuler(msg, annuler) {
@@ -1870,8 +1874,14 @@ function ecranAccueil() {
     <button class="role role-sup" id="rSup"><span class="ico">🧭</span><b>Superviseur</b><small>Je gère mes courses, mes IK et mes chauffeurs</small>${qui(session.connectes.superviseur)}</button>
     <button class="role role-ch" id="rCh"><span class="ico">🚗</span><b>Chauffeur</b><small>Je saisis mes courses pour mon superviseur</small>${qui(session.connectes.chauffeur)}</button>
     <button class="btn lien" id="ancienLien" style="margin-top:14px">J'ai seulement un ancien lien d'accès</button></div>`;
-  $('#rSup').onclick = () => allerEspace('superviseur');
-  $('#rCh').onclick = () => allerEspace('chauffeur');
+  const ouvrir = async (espace) => {
+    vue.innerHTML = ''; entete('\u00a0'); window.scrollTo(0, 0);
+    try { await entrerDansEspace(espace); } catch (e) { return echecDemarrage(e); }
+    etat = etatInitial(); // onglet et mois gardés pour cet espace
+    rendre();
+  };
+  $('#rSup').onclick = () => ouvrir('superviseur');
+  $('#rCh').onclick = () => ouvrir('chauffeur');
   $('#ancienLien').onclick = () => { etat.accueil = 'lien'; rendre(); };
 }
 
@@ -2022,4 +2032,5 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 
-demarrer().then(rendre).catch((e) => { vue.innerHTML = `<div class="alerte erreur">Démarrage impossible : ${esc(e.message)}</div>`; });
+function echecDemarrage(e) { vue.innerHTML = `<div class="alerte erreur">Démarrage impossible : ${esc(e.message)}</div>`; }
+demarrer().then(() => { etat = etatInitial(); rendre(); }).catch(echecDemarrage);
