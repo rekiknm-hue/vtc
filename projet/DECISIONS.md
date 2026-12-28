@@ -49,4 +49,4 @@
 - Accès chauffeurs : lien + code (6 chiffres pour les nouveaux, anciens codes 4 chiffres valables), « Régénérer le lien » (fiche + courses déplacées vers le nouvel accès, ancien lien coupé). Pas de comptes à mot de passe.
 - Fiche chauffeur : e-mail + téléphone. Récap mensuel PDF par chauffeur partagé via le menu du téléphone (WhatsApp, e-mail), envoi manuel gratuit.
 - Montants chauffeurs affichés comme estimations (≈, mention « susceptible d’être revue ») dans l’appli et le récap.
-- Onglet Compte du chauffeur : nom et société de son superviseur (demande Naïm 28/12, v5.2). Recopiés de la fiche superviseur vers chaque fiche chauffeur (champ `superviseur`) à l'enregistrement et à l'ouverture de l'appli par le superviseur ; ni e-mail, ni adresse, ni SIRET. Règles d'accès inchangées.
+- Onglet Compte du chauffeur : nom et société de son superviseur (demande Naïm 28/12, v5.4). Recopiés de la fiche superviseur vers chaque fiche chauffeur (champ `superviseur`) à l'enregistrement et à l'ouverture de l'appli par le superviseur ; ni e-mail, ni adresse, ni SIRET. Règles d'accès inchangées.
