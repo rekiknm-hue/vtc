@@ -34,7 +34,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
-const VERSION = '5.1';
+const VERSION = '5.3';
 const SEUIL = 90; // px de glissement pour supprimer
 // Glisser une course : la supprime ; dans la liste des supprimées, la restaure.
 function activerGlissement(liste, restaurer = false) {
@@ -1912,7 +1912,7 @@ function ecranConnexion() {
         await creerCompteChauffeur($('#email').value, $('#mdp').value, { code });
       } else {
         if (sup && nouveau && normaliserCode($('#codeSup').value).length !== 8) throw new Error('Le code d\'invitation superviseur fait 8 caractères (ex. ABCD-1234).');
-        await connexion($('#email').value, $('#mdp').value, nouveau, nouveau ? $('#codeSup').value : null);
+        await connexion($('#email').value, $('#mdp').value, { espace: sup ? 'superviseur' : 'chauffeur', creer: nouveau, codeSup: nouveau ? $('#codeSup').value : null });
         delete session.invitationSup; history.replaceState(null, '', location.pathname + location.search);
       }
       etat.accueil = '';
