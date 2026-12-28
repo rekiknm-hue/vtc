@@ -115,6 +115,14 @@ async function apresConnexion(user) {
   else await ouvrirSuperviseur(user);
 }
 
+/** Refuse un compte qui n'appartient pas à l'espace choisi à l'accueil. */
+async function verifierEspace(user, espace) {
+  const c = await fb.getDoc(fb.doc(fb.db, 'comptes', user.uid)).catch(() => null);
+  if (!c) throw new Error('Impossible de vérifier ton compte. Vérifie ta connexion internet, puis réessaie.');
+  const reel = c.exists() ? 'chauffeur' : 'superviseur';
+  if (reel !== espace) throw new Error(`Cette adresse est celle d'un compte ${reel}. Saisis l'adresse de ton compte ${espace}, ou reviens à l'accueil et choisis « ${reel === 'superviseur' ? 'Superviseur' : 'Chauffeur'} ».`);
+}
+
 /** Compte chauffeur : retrouve sa fiche (rattachée à son compte). Sans fiche : il doit saisir son code. */
 async function ouvrirChauffeurCompte(user) {
   Object.assign(session, { role: 'rattacher', uid: user.uid, email: user.email, compte: true, acces: null, chauffeurs: [] });
@@ -181,12 +189,20 @@ async function chargerChauffeurs() {
 const SEPT_JOURS = 7 * 86400000;
 const erreurInvitation = () => new Error('Code d\'invitation inconnu, expiré ou déjà utilisé. Demande un nouveau code.');
 
-/** Connexion, ou création d'un espace superviseur (sur invitation d'un superviseur existant). */
-export async function connexion(email, mdp, creer, codeSup) {
+/** Connexion, ou création d'un espace superviseur (sur invitation d'un superviseur existant).
+ *  `espace` ('superviseur' ou 'chauffeur') = bouton choisi à l'accueil : un compte de l'autre espace est refusé. */
+export async function connexion(email, mdp, { espace, creer, codeSup }) {
   await chargerFirebase();
   if (!creer) {
-    const cred = await fb.signInWithEmailAndPassword(fb.auth, email.trim(), mdp);
-    await apresConnexion(cred.user);
+    const { user } = await fb.signInWithEmailAndPassword(fb.auth, email.trim(), mdp);
+    try {
+      await verifierEspace(user, espace);
+    } catch (e) {
+      await fb.signOut(fb.auth); // sinon le compte refusé s'ouvrirait au prochain chargement de la page
+      throw e;
+    }
+    if (espace === 'chauffeur') await ouvrirChauffeurCompte(user);
+    else await ouvrirSuperviseur(user);
     return;
   }
   const code = normaliserCode(codeSup);
