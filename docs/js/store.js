@@ -4,6 +4,36 @@
 // Tous les écrans passent par ce fichier.
 import { FIREBASE, EMULATEUR, APPCHECK } from './config.js';
 
+// ---------- Espaces (superviseur / chauffeur) ----------
+// Chaque espace a sa page (superviseur/, chauffeur/), sa connexion, sa copie locale de la base et ses réglages :
+// on peut être connecté aux deux en même temps, et c'est l'adresse de la page qui décide de l'espace ouvert.
+// Avant la v5.5, il n'y avait qu'une connexion pour les deux (« instance » d'origine) : elle reste en place et
+// est attribuée une fois pour toutes à l'espace de son compte. Personne n'est déconnecté, rien n'est déplacé.
+
+/** Espace de cette page : 'superviseur', 'chauffeur', ou '' (page d'accueil). */
+export const ESPACE = document.documentElement.dataset.espace || '';
+/** Adresse de la page d'accueil (racine de l'appli), sans paramètre. */
+export const RACINE = new URL('./', document.baseURI).href;
+const ORIGINE = '[DEFAULT]'; // nom que Firebase donne à l'instance d'origine
+const parametre = (k) => new URLSearchParams(location.hash.slice(1)).get(k);
+
+/** Ouvre la page d'un espace ('' = accueil), en gardant les paramètres de l'adresse. */
+export function allerEspace(espace, ancre = '') {
+  location.replace(`${RACINE}${espace ? `${espace}/` : ''}${location.search}${ancre}`);
+}
+/** Page d'accueil avec le choix de l'espace, même si un seul des deux est connecté. */
+export const changerEspace = () => allerEspace('', '#accueil');
+
+/** { superviseur, chauffeur } → instance Firebase de chaque espace ; null tant que ce n'est pas attribué. */
+function instances() {
+  try { return JSON.parse(localStorage.getItem('instances')); } catch { return null; }
+}
+/** Nom d'un réglage local : chaque espace a les siens. */
+const cle = (k, espace = ESPACE) => {
+  const i = instances();
+  return !espace || !i || i[espace] === ORIGINE ? k : `${espace}:${k}`;
+};
+
 // ---------- Réglages (copie locale, synchronisée avec la base en mode partagé) ----------
 
 const DEFAUTS = {
@@ -19,12 +49,12 @@ const DEFAUTS = {
 };
 
 export function reglages() {
-  try { return { ...DEFAUTS, ...JSON.parse(localStorage.getItem('reglages') || '{}') }; }
+  try { return { ...DEFAUTS, ...JSON.parse(localStorage.getItem(cle('reglages')) || '{}') }; }
   catch { return { ...DEFAUTS }; }
 }
 
 export function enregistrerReglages(r) {
-  localStorage.setItem('reglages', JSON.stringify(r));
+  localStorage.setItem(cle('reglages'), JSON.stringify(r));
   if (session.role === 'superviseur') {
     const { cleOrs, derniereSauvegarde, ...partage } = r;
     fb.setDoc(fb.doc(fb.db, 'espaces', session.uid), { reglages: partage }, { merge: true }).catch(() => {});
@@ -63,15 +93,16 @@ function secret(n = 20) {
 
 // ---------- Session ----------
 
-/** role : 'local' (téléphone seul) | 'superviseur' | 'chauffeur' | 'deconnecte' */
+/** role : 'local' (téléphone seul) | 'superviseur' | 'chauffeur' | 'deconnecte' | 'code' | 'rattacher'
+ *         | 'accueil' (choix de l'espace) | 'reessayer' (compte invérifiable, réseau faible) */
 export const session = { role: 'local', uid: null, email: null, acces: null, nom: null, chauffeurs: [] };
 export const partage = !!FIREBASE || EMULATEUR;
-let fb = null;
+let fb = null; // instance Firebase de l'espace de cette page
 
-async function chargerFirebase() {
-  if (fb) return fb;
+/** Ouvre l'instance Firebase demandée : une connexion et une copie locale de la base par instance. */
+async function ouvrirInstance(nom) {
   const m = await import('../vendor/firebase.js');
-  const app = m.initializeApp(FIREBASE || { apiKey: 'demo', projectId: 'demo-releve', authDomain: 'localhost' });
+  const app = m.initializeApp(FIREBASE || { apiKey: 'demo', projectId: 'demo-releve', authDomain: 'localhost' }, nom);
   const auth = m.getAuth(app);
   let db;
   try {
@@ -83,31 +114,103 @@ async function chargerFirebase() {
   }
   // App Check : seules les pages de l'appli peuvent parler à la base (activé quand la clé est renseignée)
   if (APPCHECK && !EMULATEUR) { try { m.initializeAppCheck(app, { provider: new m.ReCaptchaV3Provider(APPCHECK), isTokenAutoRefreshEnabled: true }); } catch { /* sans App Check */ } }
-  fb = { ...m, auth, db };
+  return { ...m, auth, db };
+}
+const ouvertes = {}; // instances déjà ouvertes sur cette page
+const instance = (nom) => (ouvertes[nom] ||= ouvrirInstance(nom));
+
+async function chargerFirebase() {
+  fb ||= await instance(instances()[ESPACE]);
   return fb;
 }
 
-/** Attend l'état de connexion au démarrage. Renvoie la session. */
+/** Compte connecté sur une instance (null si aucun). */
+const utilisateur = (f) => new Promise((ok) => { const off = f.onAuthStateChanged(f.auth, (u) => { off(); ok(u); }); });
+
+const erreurReseau = () => Object.assign(new Error('Impossible de vérifier ton compte. Vérifie ta connexion internet, puis réessaie.'), { reseau: true });
+
+/** Vrai espace d'un compte e-mail : chauffeur si marqué dans comptes/{uid}, sinon superviseur.
+ *  Lecture impossible (réseau) = erreur, jamais un espace choisi par défaut. */
+async function espaceDuCompte(f, user) {
+  const c = await f.getDoc(f.doc(f.db, 'comptes', user.uid)).catch(() => null);
+  if (c) return c.exists() ? 'chauffeur' : 'superviseur';
+  // hors réseau : l'espace gardé dans le téléphone prouve que c'est un superviseur
+  const e = await f.getDoc(f.doc(f.db, 'espaces', user.uid)).catch(() => null);
+  if (e && e.exists()) return 'superviseur';
+  throw erreurReseau();
+}
+
+/** Première ouverture depuis la v5.5 : attribue la connexion d'origine à l'espace de son compte. */
+async function attribuerInstances() {
+  if (instances()) return;
+  const f = await instance(ORIGINE);
+  const user = await utilisateur(f);
+  let espace = 'superviseur';
+  if (user && !user.isAnonymous) {
+    espace = await espaceDuCompte(f, user);
+    localStorage.setItem('compteVerifie', user.uid);
+  } else if (localStorage.getItem('lienChauffeur') && localStorage.getItem('codeChauffeur')) espace = 'chauffeur';
+  localStorage.setItem('instances', JSON.stringify({ superviseur: 'superviseur', chauffeur: 'chauffeur', [espace]: ORIGINE }));
+}
+
+/** Qui est connecté à cet espace sur ce téléphone ? (e-mail, 'lien' pour un ancien lien, null si personne) */
+async function connecteA(espace) {
+  const f = await instance(instances()[espace]);
+  const u = await utilisateur(f);
+  if (u && !u.isAnonymous) return u.email;
+  return espace === 'chauffeur' && localStorage.getItem(cle('lienChauffeur', espace)) && localStorage.getItem(cle('codeChauffeur', espace)) ? 'lien' : null;
+}
+
+/** Attend l'état de connexion au démarrage. Renvoie la session (role 'redirection' : une autre page s'ouvre). */
 export async function demarrer() {
   if (!FIREBASE && !EMULATEUR) { session.role = 'local'; return session; }
+  // Un lien reçu ouvre toujours son espace, y compris les anciens liens vers la page d'accueil
+  const vise = parametre('c') || parametre('i') ? 'chauffeur' : (parametre('s') ? 'superviseur' : ESPACE);
+  if (vise !== ESPACE) { session.role = 'redirection'; allerEspace(vise, location.hash); return session; }
+  try {
+    await attribuerInstances();
+    if (!ESPACE) return await accueil();
+    return await ouvrirEspace();
+  } catch (e) {
+    if (!e.reseau) throw e;
+    session.role = 'reessayer';
+    return session;
+  }
+}
+
+/** Page d'accueil : un seul espace connecté = on l'ouvre ; aucun ou les deux = on demande. */
+async function accueil() {
+  const [superviseur, chauffeur] = await Promise.all([connecteA('superviseur'), connecteA('chauffeur')]);
+  if (!!superviseur !== !!chauffeur && location.hash !== '#accueil') {
+    session.role = 'redirection'; allerEspace(superviseur ? 'superviseur' : 'chauffeur');
+    return session;
+  }
+  Object.assign(session, { role: 'accueil', connectes: { superviseur, chauffeur } });
+  return session;
+}
+
+async function ouvrirEspace() {
   await chargerFirebase();
-  const lien = new URLSearchParams(location.hash.slice(1)).get('c');
+  const lien = parametre('c');
   if (lien) {
     // Lien chauffeur : l'icône de l'écran d'accueil doit garder le lien (sinon iPhone ouvre la page sans lui)
     document.querySelector('link[rel=manifest]')?.remove();
   }
-  const inv = new URLSearchParams(location.hash.slice(1)).get('i');
-  if (inv) session.invitation = normaliserCode(inv);
-  const invSup = new URLSearchParams(location.hash.slice(1)).get('s');
-  if (invSup) session.invitationSup = normaliserCode(invSup);
-  const user = await new Promise((ok) => { const off = fb.onAuthStateChanged(fb.auth, (u) => { off(); ok(u); }); });
-  if (user && !user.isAnonymous) { await apresConnexion(user); return session; }
+  if (parametre('i')) session.invitation = normaliserCode(parametre('i'));
+  if (parametre('s')) session.invitationSup = normaliserCode(parametre('s'));
+  const user = await utilisateur(fb);
+  if (user && !user.isAnonymous) {
+    // connexion interrompue avant la vérification (page fermée au mauvais moment) : on vérifie maintenant
+    let bon = localStorage.getItem(cle('compteVerifie')) === user.uid;
+    if (!bon) { try { await verifierEspace(user); bon = true; } catch (e) { if (e.reseau) throw e; } }
+    if (bon) { await ouvrirCompte(user); return session; }
+  }
   // Le lien n'est mémorisé qu'après un code valide : ouvrir un lien sans code ne bloque pas l'appli
-  const lienMemo = localStorage.getItem('lienChauffeur');
-  const code = localStorage.getItem('codeChauffeur');
+  const lienMemo = localStorage.getItem(cle('lienChauffeur'));
+  const code = localStorage.getItem(cle('codeChauffeur'));
   const essai = lien || lienMemo;
-  if (essai && code && (!lien || lien === lienMemo)) {
-    try { await ouvrirChauffeur(essai, code); return session; } catch { localStorage.removeItem('codeChauffeur'); }
+  if (ESPACE === 'chauffeur' && essai && code && (!lien || lien === lienMemo)) {
+    try { await ouvrirChauffeur(essai, code); return session; } catch { localStorage.removeItem(cle('codeChauffeur')); }
   }
   if (lien) { session.role = 'code'; session.lienEnAttente = lien; return session; }
   session.role = 'deconnecte';
@@ -122,31 +225,27 @@ function nouvelleInvitation() {
   return Array.from(crypto.getRandomValues(new Uint8Array(8)), (x) => ALPHA_INV[x % 32]).join('');
 }
 
-/** Compte e-mail/mot de passe : chauffeur si marqué dans comptes/{uid}, sinon superviseur. */
-async function apresConnexion(user) {
-  const c = await fb.getDoc(fb.doc(fb.db, 'comptes', user.uid)).catch(() => null);
-  if (c && c.exists()) await ouvrirChauffeurCompte(user);
-  else await ouvrirSuperviseur(user);
-}
+const ouvrirCompte = (user) => (ESPACE === 'chauffeur' ? ouvrirChauffeurCompte(user) : ouvrirSuperviseur(user));
 
-/** Refuse un compte qui n'appartient pas à l'espace choisi à l'accueil. */
-async function verifierEspace(user, espace) {
-  const c = await fb.getDoc(fb.doc(fb.db, 'comptes', user.uid)).catch(() => null);
-  if (!c) throw new Error('Impossible de vérifier ton compte. Vérifie ta connexion internet, puis réessaie.');
-  const reel = c.exists() ? 'chauffeur' : 'superviseur';
-  if (reel !== espace) throw new Error(`Cette adresse est celle d'un compte ${reel}. Saisis l'adresse de ton compte ${espace}, ou reviens à l'accueil et choisis « ${reel === 'superviseur' ? 'Superviseur' : 'Chauffeur'} ».`);
+/** Refuse (et déconnecte) un compte qui n'appartient pas à l'espace de cette page. */
+async function verifierEspace(user) {
+  const reel = await espaceDuCompte(fb, user);
+  if (reel === ESPACE) { localStorage.setItem(cle('compteVerifie'), user.uid); return; }
+  await fb.signOut(fb.auth);
+  throw new Error(`Cette adresse est celle d'un compte ${reel}. Saisis l'adresse de ton compte ${ESPACE}, ou reviens à l'accueil et choisis « ${reel === 'superviseur' ? 'Superviseur' : 'Chauffeur'} ».`);
 }
 
 /** Compte chauffeur : retrouve sa fiche (rattachée à son compte). Sans fiche : il doit saisir son code. */
 async function ouvrirChauffeurCompte(user) {
-  Object.assign(session, { role: 'rattacher', uid: user.uid, email: user.email, compte: true, acces: null, chauffeurs: [] });
   const s = await fb.getDocs(fb.query(fb.collection(fb.db, 'chauffeurs'), fb.where('compte', '==', user.uid)));
+  if (s.empty && s.metadata.fromCache) throw erreurReseau(); // hors réseau : « aucune fiche » ne veut rien dire
+  Object.assign(session, { role: 'rattacher', uid: user.uid, email: user.email, compte: true, acces: null, chauffeurs: [] });
   const fiches = s.docs.map((d) => ({ acces: d.id, ...d.data() }));
   const f = fiches.find((x) => x.actif && !x.supprime);
   if (!f) { session.desactive = fiches.length > 0; return; }
   Object.assign(session, { role: 'chauffeur', acces: f.acces, nom: f.nom, owner: f.owner, tva: !!f.tva, superviseur: identite(f.superviseur) });
-  localStorage.removeItem('codeChauffeur'); localStorage.removeItem('lienChauffeur');
-  localStorage.setItem('reglages', JSON.stringify({ ...reglages(), centre: f.centre || DEFAUTS.centre, rayonPeriph: f.rayonPeriph || DEFAUTS.rayonPeriph, frere: f.frere || 'Moi', domicile: null }));
+  localStorage.removeItem(cle('codeChauffeur')); localStorage.removeItem(cle('lienChauffeur'));
+  localStorage.setItem(cle('reglages'), JSON.stringify({ ...reglages(), centre: f.centre || DEFAUTS.centre, rayonPeriph: f.rayonPeriph || DEFAUTS.rayonPeriph, frere: f.frere || 'Moi', domicile: null }));
 }
 
 /** Rattache le compte connecté à une fiche, via le code d'invitation ou l'accès déjà connu (ancien lien). */
@@ -180,16 +279,18 @@ export async function creerCompteChauffeur(email, mdp, { code, acces }) {
   }
   const cred = await fb.createUserWithEmailAndPassword(fb.auth, email.trim(), mdp);
   await fb.setDoc(fb.doc(fb.db, 'comptes', cred.user.uid), { role: 'chauffeur', creeLe: new Date().toISOString() });
+  localStorage.setItem(cle('compteVerifie'), cred.user.uid);
   await rattacher({ code, acces });
 }
 
 async function ouvrirSuperviseur(user) {
-  Object.assign(session, { role: 'superviseur', uid: user.uid, email: user.email, acces: null, nom: null });
-  localStorage.removeItem('lienChauffeur');
   const e = await fb.getDoc(fb.doc(fb.db, 'espaces', user.uid)).catch(() => null);
+  // ni la base ni le téléphone n'ont les réglages : ouvrir quand même risquerait de les remplacer par des vides
+  if (!e && !localStorage.getItem(cle('reglages'))) throw erreurReseau();
+  Object.assign(session, { role: 'superviseur', uid: user.uid, email: user.email, acces: null, nom: null });
   if (e && e.exists() && e.data().reglages) {
     const locales = reglages();
-    localStorage.setItem('reglages', JSON.stringify({ ...locales, ...e.data().reglages }));
+    localStorage.setItem(cle('reglages'), JSON.stringify({ ...locales, ...e.data().reglages }));
   }
   await chargerChauffeurs();
   // fiches créées avant la v5.4 : complétées à l'ouverture (depuis la base, jamais depuis la copie du téléphone)
@@ -205,20 +306,13 @@ async function chargerChauffeurs() {
 const SEPT_JOURS = 7 * 86400000;
 const erreurInvitation = () => new Error('Code d\'invitation inconnu, expiré ou déjà utilisé. Demande un nouveau code.');
 
-/** Connexion, ou création d'un espace superviseur (sur invitation d'un superviseur existant).
- *  `espace` ('superviseur' ou 'chauffeur') = bouton choisi à l'accueil : un compte de l'autre espace est refusé. */
-export async function connexion(email, mdp, { espace, creer, codeSup }) {
+/** Connexion à l'espace de cette page, ou création d'un espace superviseur (sur invitation d'un superviseur existant). */
+export async function connexion(email, mdp, { creer, codeSup }) {
   await chargerFirebase();
   if (!creer) {
     const { user } = await fb.signInWithEmailAndPassword(fb.auth, email.trim(), mdp);
-    try {
-      await verifierEspace(user, espace);
-    } catch (e) {
-      await fb.signOut(fb.auth); // sinon le compte refusé s'ouvrirait au prochain chargement de la page
-      throw e;
-    }
-    if (espace === 'chauffeur') await ouvrirChauffeurCompte(user);
-    else await ouvrirSuperviseur(user);
+    await verifierEspace(user);
+    await ouvrirCompte(user);
     return;
   }
   const code = normaliserCode(codeSup);
@@ -227,6 +321,7 @@ export async function connexion(email, mdp, { espace, creer, codeSup }) {
   if (!i || !i.exists()) throw erreurInvitation();
   const cred = await fb.createUserWithEmailAndPassword(fb.auth, email.trim(), mdp);
   await fb.setDoc(fb.doc(fb.db, 'espaces', cred.user.uid), { invitationSup: code, creeLe: new Date().toISOString(), reglages: {} });
+  localStorage.setItem(cle('compteVerifie'), cred.user.uid);
   await fb.deleteDoc(fb.doc(fb.db, 'invitationsSup', code)).catch(() => {});
   await ouvrirSuperviseur(cred.user);
 }
@@ -246,7 +341,7 @@ export async function supprimerMonCompte(mdp) {
   if (session.acces) await fb.setDoc(fb.doc(fb.db, 'chauffeurs', session.acces), { compte: null, compteEmail: null, compteLe: null, compteSupprimeLe: new Date().toISOString() }, { merge: true });
   await fb.deleteDoc(fb.doc(fb.db, 'comptes', u.uid)).catch(() => {});
   await fb.deleteUser(u);
-  localStorage.clear();
+  for (const k of ['reglages', 'ik', 'codeChauffeur', 'lienChauffeur', 'compteVerifie']) localStorage.removeItem(cle(k)); // l'autre espace n'est pas touché
   location.hash = '';
   location.reload();
 }
@@ -266,8 +361,8 @@ export function oublierLien() {
 
 export async function deconnexion() {
   await fb.signOut(fb.auth);
-  localStorage.removeItem('codeChauffeur');
-  localStorage.removeItem('lienChauffeur');
+  localStorage.removeItem(cle('codeChauffeur'));
+  localStorage.removeItem(cle('lienChauffeur'));
   location.hash = '';
   location.reload();
 }
@@ -282,9 +377,9 @@ export async function ouvrirChauffeur(lien, code) {
   const f = d.data();
   if (!f.actif) throw new Error('Ce lien a été désactivé. Demande un nouveau lien.');
   Object.assign(session, { role: 'chauffeur', uid: fb.auth.currentUser.uid, acces, nom: f.nom, owner: f.owner, tva: !!f.tva, superviseur: identite(f.superviseur), chauffeurs: [] });
-  localStorage.setItem('codeChauffeur', code);
-  localStorage.setItem('lienChauffeur', lien);
-  localStorage.setItem('reglages', JSON.stringify({ ...reglages(), centre: f.centre || DEFAUTS.centre, rayonPeriph: f.rayonPeriph || DEFAUTS.rayonPeriph, frere: f.frere || 'Moi', domicile: null }));
+  localStorage.setItem(cle('codeChauffeur'), code);
+  localStorage.setItem(cle('lienChauffeur'), lien);
+  localStorage.setItem(cle('reglages'), JSON.stringify({ ...reglages(), centre: f.centre || DEFAUTS.centre, rayonPeriph: f.rayonPeriph || DEFAUTS.rayonPeriph, frere: f.frere || 'Moi', domicile: null }));
 }
 
 // ---------- Chauffeurs (superviseur) ----------
@@ -376,9 +471,9 @@ export const chauffeurs = {
   },
   lienDe(acces) {
     const [lien, code] = acces.split('-');
-    return { url: `${location.origin}${location.pathname}#c=${lien}`, code };
+    return { url: `${RACINE}chauffeur/#c=${lien}`, code };
   },
-  lienInvitation(code) { return `${location.origin}${location.pathname}#i=${code}`; },
+  lienInvitation(code) { return `${RACINE}chauffeur/#i=${code}`; },
 };
 
 // ---------- Courses ----------
@@ -555,7 +650,7 @@ export const ik = {
       const e = await fb.getDoc(fb.doc(fb.db, 'espaces', session.uid));
       return (e.exists() && e.data().ik) || {};
     }
-    try { return JSON.parse(localStorage.getItem('ik') || '{}'); } catch { return {}; }
+    try { return JSON.parse(localStorage.getItem(cle('ik')) || '{}'); } catch { return {}; }
   },
   /** Fusionne un complément, ex. { uber: { '2027-01-05': 24.1 } } (les autres jours restent). */
   async completer(patch) {
@@ -565,6 +660,6 @@ export const ik = {
     }
     const d = await ik.lire();
     for (const [k, v] of Object.entries(patch)) d[k] = { ...(d[k] || {}), ...v };
-    localStorage.setItem('ik', JSON.stringify(d));
+    localStorage.setItem(cle('ik'), JSON.stringify(d));
   },
 };

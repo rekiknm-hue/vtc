@@ -4,7 +4,7 @@ import { creneau, fraisApproche, montantChauffeur, kmIk, kmCourseRetenus, kmArro
 import { geocoder, distanceRoute, suggestions } from './geo.js';
 import { siretValide, chiffresSiret, formaterImmat, rechercherEntreprises } from './entreprise.js';
 import { importerUber, releve, periodeMois, periodeAnnee, decaler, lignesBareme } from './ik.js';
-import { courses, reglages, enregistrerReglages, nouvelId, session, partage, demarrer, connexion, motDePasseOublie, deconnexion, ouvrirChauffeur, chauffeurs as gestionChauffeurs, ik as donneesIk, oublierLien, creerCompteChauffeur, rattacher, afficherCode, normaliserCode, inviterSuperviseur, supprimerMonCompte, justificatifs } from './store.js';
+import { courses, reglages, enregistrerReglages, nouvelId, session, partage, demarrer, connexion, motDePasseOublie, deconnexion, ouvrirChauffeur, chauffeurs as gestionChauffeurs, ik as donneesIk, oublierLien, creerCompteChauffeur, rattacher, afficherCode, normaliserCode, inviterSuperviseur, supprimerMonCompte, justificatifs, ESPACE, RACINE, allerEspace, changerEspace } from './store.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const vue = $('#vue');
@@ -17,9 +17,9 @@ const auteur = () => (session.role === 'chauffeur' ? session.nom : 'Superviseur'
 const estChauffeur = () => session.role === 'chauffeur';
 
 // le mois affiché survit au rechargement de la page (glisser vers le bas), pas à la fermeture de l'onglet
-const moisGarde = (() => { try { const m = sessionStorage.getItem('moisAffiche'); return /^\d{4}-\d{2}$/.test(m || '') ? m : null; } catch { return null; } })();
+const moisGarde = (() => { try { const m = sessionStorage.getItem(`moisAffiche${ESPACE}`); return /^\d{4}-\d{2}$/.test(m || '') ? m : null; } catch { return null; } })();
 // onglet (et course ouverte) gardés aussi au rechargement
-const ouGarde = (() => { try { return JSON.parse(sessionStorage.getItem('ouAffiche') || 'null'); } catch { return null; } })();
+const ouGarde = (() => { try { return JSON.parse(sessionStorage.getItem(`ouAffiche${ESPACE}`) || 'null'); } catch { return null; } })();
 const ECRANS_GARDES = ['courses', 'ik', 'chauffeurs', 'compte', 'detail'];
 let etat = { onglet: 'courses', ecran: 'courses', mois: moisGarde || aujourdhui().slice(0, 7), brouillon: null, idDetail: null,
   ...(ouGarde && ECRANS_GARDES.includes(ouGarde.ecran) ? { onglet: ouGarde.onglet || 'courses', ecran: ouGarde.ecran, idDetail: ouGarde.idDetail || null } : {}) };
@@ -34,7 +34,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
-const VERSION = '5.4';
+const VERSION = '5.5';
 const SEUIL = 90; // px de glissement pour supprimer
 // Glisser une course : la supprime ; dans la liste des supprimées, la restaure.
 function activerGlissement(liste, restaurer = false) {
@@ -190,7 +190,7 @@ async function calculerTrajets(c, reg) {
 
 async function ecranCourses() {
   entete('Courses');
-  try { sessionStorage.setItem('moisAffiche', etat.mois); } catch { /* navigation privée */ }
+  try { sessionStorage.setItem(`moisAffiche${ESPACE}`, etat.mois); } catch { /* navigation privée */ }
   $('#action').innerHTML = '';
   const reg = reglages();
   const n = rendu;
@@ -947,14 +947,14 @@ function ecranChauffeurs() {
 async function envoyerLien(acces) {
   const ch = gestionChauffeurs.liste().find((x) => x.acces === acces);
   let texte;
-  const appli = `${location.origin}${location.pathname}`;
+  const appli = `${RACINE}chauffeur/`;
   if (ch.compte) {
-    texte = `Bonjour ${ch.prenom || ch.nom}, pour saisir tes courses : ${appli}\nBouton « Chauffeur », puis connecte-toi avec ton e-mail (${ch.compteEmail || 'celui de ton compte'}) et ton mot de passe.`;
+    texte = `Bonjour ${ch.prenom || ch.nom}, pour saisir tes courses : ${appli}\nConnecte-toi avec ton e-mail (${ch.compteEmail || 'celui de ton compte'}) et ton mot de passe.`;
   } else {
     let code = null;
     try { code = await gestionChauffeurs.invitation(acces); } catch { /* règles pas encore publiées : ancien lien */ }
     if (code) {
-      texte = `Bonjour ${ch.prenom || ch.nom}, crée ton compte pour saisir tes courses : ${gestionChauffeurs.lienInvitation(code)}\nCode d'invitation : ${afficherCode(code)}\nCode valable 7 jours. Tu choisis ton e-mail et ton mot de passe, puis tu te connectes quand tu veux depuis ${appli} (bouton « Chauffeur »).`;
+      texte = `Bonjour ${ch.prenom || ch.nom}, crée ton compte pour saisir tes courses : ${gestionChauffeurs.lienInvitation(code)}\nCode d'invitation : ${afficherCode(code)}\nCode valable 7 jours. Tu choisis ton e-mail et ton mot de passe, puis tu te connectes quand tu veux depuis ${appli}`;
     } else {
       const { url, code: c } = gestionChauffeurs.lienDe(acces);
       texte = `Bonjour ${ch.nom}, voici ton accès pour saisir tes courses : ${url}\nCode : ${c}\nSur iPhone : ouvre le lien dans Safari, puis Partager → Sur l'écran d'accueil.`;
@@ -981,9 +981,11 @@ function ecranCompteChauffeur() {
       <div class="sm" style="margin-bottom:8px">Avec un compte, tu te connectes avec ton e-mail et ton mot de passe, sur n'importe quel téléphone, sans garder le lien. Tes courses restent les mêmes.</div>
       ${champsCompte(true)}<div id="msg"></div>
       <button class="btn vert" id="creerCompte">Créer mon compte</button></div>`}
+    <button class="btn sec" id="changer">Changer d'espace</button>
     <button class="btn sec" id="deco">Se déconnecter</button>
     ${session.compte ? '<button class="btn lien" id="supCompte" style="color:var(--red);margin-top:8px">Supprimer mon compte</button>' : ''}
     <div class="xs" style="text-align:center;margin-top:12px">Version ${VERSION}</div>`;
+  $('#changer').onclick = changerEspace;
   if ($('#supCompte')) $('#supCompte').onclick = () => feuille({
     titre: 'Supprimer mon compte',
     texte: 'Ton compte (e-mail et mot de passe) est effacé. Les courses déjà saisies restent chez ton superviseur : elles prouvent les missions et les montants. Pour confirmer, saisis ton mot de passe.',
@@ -1058,9 +1060,10 @@ function ecranCompte() {
       ${partage ? `<div class="card"><div class="kv"><span>Connecté</span><span>${esc(session.email)}</span></div></div>` : ''}
       <div class="menu">${lignes.map(([k, ico, t, st, todo]) => `<button class="menu-l" data-sec="${k}"><span class="ico">${ico}</span>
         <span class="grow"><b>${esc(t)}</b><small>${esc(st)}</small></span>${todo ? '<span class="pastille" aria-label="à compléter"></span>' : ''}<span class="chev">›</span></button>`).join('')}</div>
-      ${partage ? '<button class="btn warn" id="deco" style="margin-top:14px">Se déconnecter</button>' : ''}
+      ${partage ? '<button class="btn sec" id="changer" style="margin-top:14px">Changer d\'espace</button><button class="btn warn" id="deco">Se déconnecter</button>' : ''}
       <div class="xs" style="text-align:center;margin-top:12px">Version ${VERSION} · ${partage ? 'base partagée' : 'données sur ce téléphone uniquement'}</div>`;
     vue.querySelectorAll('[data-sec]').forEach((x) => x.onclick = () => { etat.sousCompte = x.dataset.sec; rendre(); window.scrollTo(0, 0); });
+    if (partage) $('#changer').onclick = changerEspace;
     if (partage) $('#deco').onclick = async () => (await confirmer('Se déconnecter ?', { ok: 'Se déconnecter' })) && deconnexion();
     return;
   }
@@ -1188,9 +1191,9 @@ function ecranCompte() {
     const b = $('#genSup'); b.disabled = true;
     try {
       const code = await inviterSuperviseur();
-      const lien = `${location.origin}${location.pathname}#s=${code}`;
+      const lien = `${RACINE}superviseur/#s=${code}`;
       $('#codeSupZone').innerHTML = `<div class="kv"><span>Code</span><b>${esc(afficherCode(code))}</b></div><div class="xs" style="margin:4px 0 10px">Valable 7 jours, une seule fois.</div>`;
-      const texte = `Bonjour, voici ton invitation pour ouvrir ton espace superviseur (relevé des courses et IK) : ${lien}\nCode : ${afficherCode(code)} (valable 7 jours). Bouton « Superviseur », puis « Première fois ».`;
+      const texte = `Bonjour, voici ton invitation pour ouvrir ton espace superviseur (relevé des courses et IK) : ${lien}\nCode : ${afficherCode(code)} (valable 7 jours).`;
       if (navigator.share) { try { await navigator.share({ text: texte }); } catch { /* annulé */ } }
       else { try { await navigator.clipboard.writeText(texte); toast('Invitation copiée.'); } catch { prompt('Copie ce texte :', texte); } }
     } catch (e) { toast('Invitation impossible : ' + texteErreur(e)); }
@@ -1856,39 +1859,50 @@ const mdpOk = () => {
   return true;
 };
 
-/** Page d'accueil : choix Superviseur / Chauffeur, puis connexion ou création du compte. */
+/** Page d'accueil : choix de l'espace. Chaque bouton ouvre la page de son espace, qui a sa propre connexion. */
+function ecranAccueil() {
+  document.querySelector('.tabs').hidden = true;
+  if (etat.accueil === 'lien') return ecranAncienLien();
+  const qui = (x) => (!x ? '' : `<small><b style="font-size:inherit">${x === 'lien' ? 'Déjà connecté' : `Connecté : ${esc(x)}`}</b></small>`);
+  entete('Bienvenue');
+  vue.innerHTML = `<div class="accueil">
+    <div class="sm" style="text-align:center;margin:8px 0 18px">Relevé des courses et des kilomètres</div>
+    <button class="role role-sup" id="rSup"><span class="ico">🧭</span><b>Superviseur</b><small>Je gère mes courses, mes IK et mes chauffeurs</small>${qui(session.connectes.superviseur)}</button>
+    <button class="role role-ch" id="rCh"><span class="ico">🚗</span><b>Chauffeur</b><small>Je saisis mes courses pour mon superviseur</small>${qui(session.connectes.chauffeur)}</button>
+    <button class="btn lien" id="ancienLien" style="margin-top:14px">J'ai seulement un ancien lien d'accès</button></div>`;
+  $('#rSup').onclick = () => allerEspace('superviseur');
+  $('#rCh').onclick = () => allerEspace('chauffeur');
+  $('#ancienLien').onclick = () => { etat.accueil = 'lien'; rendre(); };
+}
+
+function ecranAncienLien() {
+  entete('Ancien lien', () => { etat.accueil = ''; rendre(); });
+  vue.innerHTML = `<div class="card"><h2>Ancien lien chauffeur</h2><div class="sm" style="margin-bottom:8px">Ouvre le lien reçu par message, ou colle-le ici.</div>
+    <input id="lienColle" placeholder="https://…#c=…" autocomplete="off" spellcheck="false">
+    <button class="btn" id="goLien" style="margin-top:10px">Continuer</button></div>`;
+  $('#goLien').onclick = () => {
+    const m = $('#lienColle').value.match(/#([ci])=([A-Za-z0-9-]+)/);
+    if (!m) return toast('Lien non reconnu.');
+    allerEspace('chauffeur', `#${m[1]}=${m[2]}`);
+  };
+}
+
+/** Le compte n'a pas pu être vérifié (réseau faible) : on n'ouvre aucun espace au hasard. */
+function ecranReessayer() {
+  document.querySelector('.tabs').hidden = true;
+  entete('Pas de réseau');
+  vue.innerHTML = `<div class="card"><h2>Connexion impossible</h2>
+    <div class="sm" style="margin-bottom:12px">L'appli n'a pas réussi à vérifier ton compte. Tes données ne sont pas touchées. Vérifie ta connexion internet, puis réessaie.</div>
+    <button class="btn" id="reessayer">Réessayer</button></div>`;
+  $('#reessayer').onclick = () => location.reload();
+}
+
+/** Connexion ou création du compte, dans l'espace de cette page. */
 function ecranConnexion() {
   document.querySelector('.tabs').hidden = true;
-  if (session.invitation && !etat.accueil) etat.accueil = 'ch-nouveau';
-  if (session.invitationSup && !etat.accueil) etat.accueil = 'sup-nouveau';
-  const mode = etat.accueil || '';
-  const retour = () => { etat.accueil = ''; rendre(); };
-  if (!mode) {
-    entete('Bienvenue');
-    vue.innerHTML = `<div class="accueil">
-      <div class="sm" style="text-align:center;margin:8px 0 18px">Relevé des courses et des kilomètres</div>
-      <button class="role role-sup" id="rSup"><span class="ico">🧭</span><b>Superviseur</b><small>Je gère mes courses, mes IK et mes chauffeurs</small></button>
-      <button class="role role-ch" id="rCh"><span class="ico">🚗</span><b>Chauffeur</b><small>Je saisis mes courses pour mon superviseur</small></button>
-      <button class="btn lien" id="ancienLien" style="margin-top:14px">J'ai seulement un ancien lien d'accès</button></div>`;
-    $('#rSup').onclick = () => { etat.accueil = 'sup'; rendre(); };
-    $('#rCh').onclick = () => { etat.accueil = 'ch'; rendre(); };
-    $('#ancienLien').onclick = () => { etat.accueil = 'lien'; rendre(); };
-    return;
-  }
-  if (mode === 'lien') {
-    entete('Ancien lien', retour);
-    vue.innerHTML = `<div class="card"><h2>Ancien lien chauffeur</h2><div class="sm" style="margin-bottom:8px">Ouvre le lien reçu par message, ou colle-le ici.</div>
-      <input id="lienColle" placeholder="https://…#c=…" autocomplete="off" spellcheck="false">
-      <button class="btn" id="goLien" style="margin-top:10px">Continuer</button></div>`;
-    $('#goLien').onclick = () => {
-      const m = $('#lienColle').value.match(/#([ci])=([A-Za-z0-9-]+)/);
-      if (!m) return toast('Lien non reconnu.');
-      location.hash = `${m[1]}=${m[2]}`; location.reload();
-    };
-    return;
-  }
-  const sup = mode.startsWith('sup'), nouveau = mode.endsWith('-nouveau');
-  entete(sup ? 'Superviseur' : 'Chauffeur', retour);
+  const sup = ESPACE === 'superviseur';
+  const nouveau = etat.nouveauCompte ?? !!(sup ? session.invitationSup : session.invitation);
+  entete(nouveau ? 'Mon compte' : 'Connexion', changerEspace);
   const titre = sup ? (nouveau ? 'Créer mon espace superviseur' : 'Connexion superviseur') : (nouveau ? 'Créer mon compte chauffeur' : 'Connexion chauffeur');
   vue.innerHTML = `<div class="card bord-${sup ? 'sup' : 'ch'}"><h2>${titre}</h2>
     ${sup && nouveau ? `<div class="sm" style="margin-bottom:8px">L'ouverture d'un espace superviseur se fait sur invitation d'un superviseur existant.</div>
@@ -1899,7 +1913,7 @@ function ecranConnexion() {
     <button class="btn ${sup ? '' : 'vert'}" id="go">${nouveau ? 'Créer mon compte' : 'Se connecter'}</button>
     ${nouveau ? '' : '<button class="btn lien" id="oubli">Mot de passe oublié</button>'}</div>
     <button class="btn lien" id="bascule">${nouveau ? 'J\'ai déjà un compte : me connecter' : (sup ? 'Première fois : créer mon espace' : 'Première fois : j\'ai un code d\'invitation')}</button>`;
-  $('#bascule').onclick = () => { etat.accueil = nouveau ? (sup ? 'sup' : 'ch') : `${sup ? 'sup' : 'ch'}-nouveau`; rendre(); };
+  $('#bascule').onclick = () => { etat.nouveauCompte = !nouveau; rendre(); };
   if ($('#oubli')) $('#oubli').onclick = async () => {
     if (!$('#email').value.trim()) return $('#msg').innerHTML = '<div class="alerte erreur">Saisis ton e-mail, puis appuie sur « Mot de passe oublié ».</div>';
     try { await motDePasseOublie($('#email').value); $('#msg').innerHTML = '<div class="alerte" style="background:#f0fdf4;border-color:#bbf7d0;color:#166534">E-mail envoyé : ouvre le lien reçu pour choisir un nouveau mot de passe (regarde aussi dans les spams).</div>'; }
@@ -1916,10 +1930,9 @@ function ecranConnexion() {
         await creerCompteChauffeur($('#email').value, $('#mdp').value, { code });
       } else {
         if (sup && nouveau && normaliserCode($('#codeSup').value).length !== 8) throw new Error('Le code d\'invitation superviseur fait 8 caractères (ex. ABCD-1234).');
-        await connexion($('#email').value, $('#mdp').value, { espace: sup ? 'superviseur' : 'chauffeur', creer: nouveau, codeSup: nouveau ? $('#codeSup').value : null });
+        await connexion($('#email').value, $('#mdp').value, { creer: nouveau, codeSup: nouveau ? $('#codeSup').value : null });
         delete session.invitationSup; history.replaceState(null, '', location.pathname + location.search);
       }
-      etat.accueil = '';
       if (session.role === 'rattacher') return rendre();
       entrer();
     } catch (e) { $('#msg').innerHTML = msgErreur(e); } finally { b.disabled = false; b.textContent = lib; }
@@ -1955,8 +1968,8 @@ function ecranCode() {
     <button class="btn" id="go" style="margin-top:10px">Entrer</button></div>
     <button class="btn lien" id="avecMail">J'ai un compte : me connecter avec mon e-mail</button>
     <button class="btn lien" id="sup">Je suis superviseur</button>`;
-  $('#sup').onclick = () => { oublierLien(); etat.accueil = 'sup'; rendre(); };
-  $('#avecMail').onclick = () => { oublierLien(); etat.accueil = 'ch'; rendre(); };
+  $('#sup').onclick = () => allerEspace('superviseur');
+  $('#avecMail').onclick = () => { oublierLien(); etat.nouveauCompte = false; rendre(); };
   $('#go').onclick = async () => {
     const code = $('#code').value.trim();
     if (!/^(\d{4}|\d{6})$/.test(code)) return toast('Le code fait 6 chiffres (4 pour les plus anciens).');
@@ -1983,6 +1996,9 @@ window.addEventListener('erreur-envoi', (ev) => toast('Envoi refusé : ' + texte
 let rendu = 0; // numéro du dernier affichage demandé
 function rendre() {
   rendu++;
+  if (session.role === 'redirection') return; // une autre page s'ouvre
+  if (session.role === 'accueil') return ecranAccueil();
+  if (session.role === 'reessayer') return ecranReessayer();
   if (session.role === 'deconnecte') return ecranConnexion();
   if (session.role === 'code') return ecranCode();
   if (session.role === 'rattacher') return ecranRattacher();
@@ -1990,7 +2006,7 @@ function rendre() {
   $('#ongletChauffeurs').hidden = estChauffeur();
   if (['ik', 'chauffeurs', 'ficheChauffeur'].includes(etat.ecran) && estChauffeur()) etat.ecran = etat.onglet = 'courses';
   if (etat.ecran !== 'courses') fermerMenu();
-  try { sessionStorage.setItem('ouAffiche', JSON.stringify(ECRANS_GARDES.includes(etat.ecran) ? { onglet: etat.onglet, ecran: etat.ecran, idDetail: etat.ecran === 'detail' ? etat.idDetail : null } : { onglet: etat.onglet, ecran: etat.onglet })); } catch { /* navigation privée */ }
+  try { sessionStorage.setItem(`ouAffiche${ESPACE}`, JSON.stringify(ECRANS_GARDES.includes(etat.ecran) ? { onglet: etat.onglet, ecran: etat.ecran, idDetail: etat.ecran === 'detail' ? etat.idDetail : null } : { onglet: etat.onglet, ecran: etat.onglet })); } catch { /* navigation privée */ }
   document.querySelectorAll('.tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.onglet === etat.onglet)));
   const f = { courses: ecranCourses, ajouter: ecranAjouter, fiche: ecranFiche, detail: ecranDetail, compte: ecranCompte, chauffeurs: ecranChauffeurs, ik: ecranIk, ficheChauffeur: ecranFicheChauffeur }[etat.ecran];
   Promise.resolve(f()).catch((e) => { vue.innerHTML = `<div class="alerte erreur">Erreur : ${esc(e.message)}</div>`; });
