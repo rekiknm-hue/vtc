@@ -34,7 +34,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
-const VERSION = '5.1';
+const VERSION = '5.2';
 const SEUIL = 90; // px de glissement pour supprimer
 // Glisser une course : la supprime ; dans la liste des supprimées, la restaure.
 function activerGlissement(liste, restaurer = false) {
@@ -969,10 +969,14 @@ async function envoyerLien(acces) {
 // ---------- Onglet Compte ----------
 
 function ecranCompteChauffeur() {
+  const sup = session.superviseur || {};
   vue.innerHTML = `<div class="card"><h2>Mon accès</h2>
     <div class="kv"><span>Chauffeur</span><span>${esc(session.nom)}</span></div>
     ${session.compte ? `<div class="kv"><span>Compte</span><span>${esc(session.email || '')}</span></div>` : ''}
     <div class="xs" style="margin-top:6px">Tu vois uniquement tes courses et le montant qui t'est dû. Le superviseur voit aussi tes courses.</div></div>
+    <div class="card"><h2>Ton superviseur</h2>
+    ${sup.nom || sup.societe ? `${sup.nom ? `<div class="kv"><span>Nom</span><span>${esc(sup.nom)}</span></div>` : ''}
+    ${sup.societe ? `<div class="kv"><span>Société</span><span>${esc(sup.societe)}</span></div>` : ''}` : '<div class="sm">Ton superviseur n\'a pas encore renseigné son nom ni sa société.</div>'}</div>
     ${session.compte ? '' : `<div class="card bord-ch"><h2>Créer mon compte</h2>
       <div class="sm" style="margin-bottom:8px">Avec un compte, tu te connectes avec ton e-mail et ton mot de passe, sur n'importe quel téléphone, sans garder le lien. Tes courses restent les mêmes.</div>
       ${champsCompte(true)}<div id="msg"></div>
@@ -1069,7 +1073,7 @@ function ecranCompte() {
   const erreur = (m) => { $('#msg').innerHTML = `<div class="alerte erreur">${esc(m)}</div>`; };
   const fini = (r) => { enregistrerReglages(r); toast('Enregistré.'); etat.sousCompte = ''; rendre(); };
   const page = {
-    fiche: () => `<div class="sm" style="margin:4px 4px 8px">Ces informations figurent sur le PDF des IK.</div>
+    fiche: () => `<div class="sm" style="margin:4px 4px 8px">Ces informations figurent sur le PDF des IK. Tes chauffeurs voient seulement ton nom et ta société.</div>
       <div class="card"><h2>Identité</h2>
         <label class="f"><span>Nom et prénom</span><input id="rvNom" value="${esc(rv.nom)}" autocapitalize="words" placeholder="ex. Rekik Merwan"></label>
         <label class="f"><span>Adresse du domicile (départ et retour des missions)</span><input id="dom" value="${esc(reg.domicile ? reg.domicile.adresse : '')}" autocomplete="off" data-adresse placeholder="n°, rue, code postal, ville"></label>
