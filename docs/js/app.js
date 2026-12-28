@@ -34,7 +34,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
-const VERSION = '5.5';
+const VERSION = '5.6';
 const SEUIL = 90; // px de glissement pour supprimer
 // Glisser une course : la supprime ; dans la liste des supprimées, la restaure.
 function activerGlissement(liste, restaurer = false) {
@@ -2002,6 +2002,7 @@ function rendre() {
   if (session.role === 'deconnecte') return ecranConnexion();
   if (session.role === 'code') return ecranCode();
   if (session.role === 'rattacher') return ecranRattacher();
+  document.querySelector('.tabs').hidden = false;
   $('#ongletIk').hidden = estChauffeur();
   $('#ongletChauffeurs').hidden = estChauffeur();
   if (['ik', 'chauffeurs', 'ficheChauffeur'].includes(etat.ecran) && estChauffeur()) etat.ecran = etat.onglet = 'courses';
