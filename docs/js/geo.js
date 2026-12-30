@@ -1,9 +1,12 @@
 // Adresses → coordonnées, et distances par la route.
 // Services publics gratuits, sans clé :
 //  - adresses : Géoplateforme de l'IGN (Base Adresse Nationale), repli sur api-adresse.data.gouv.fr ;
+//  - lieux connus par leur nom (gares, hôpitaux…) : voir lieux.js ;
 //  - rues absentes de la liste des adresses : carte des routes de l'IGN (BD TOPO) ;
 //  - itinéraires : Géoplateforme de l'IGN (moteur OSRM, voiture, le plus rapide).
 // Si une clé OpenRouteService est saisie dans les Réglages, elle sert de repli pour les itinéraires.
+
+import { lieuxProposes, lieuExact } from './lieux.js';
 
 const NANTES = { lat: 47.2184, lon: -1.5536 };
 const cache = new Map();
@@ -18,6 +21,7 @@ async function json(url, opts) {
 // (« Boulevard de l'Europe » → « Boulevard Lelasseur ») avec un score parfois correct.
 // On compare donc le nom de la rue trouvée avec celui de la rue demandée.
 export const SCORE_AUTRE_RUE = 0.3; // trouvée, mais ce n'est pas la même rue : traitée comme « peu sûre »
+const SCORE_LIEU = 0.9; // lieu reconnu par son nom (gare, hôpital…)
 const SCORE_CARTE_ROUTES = 0.8; // rue trouvée dans la carte des routes, sans le numéro
 const ETENDUE_MAX_KM = 3; // au-delà, le milieu de la rue est trop loin du numéro pour être fiable
 
@@ -75,6 +79,8 @@ export function memeRue(adresse, rueTrouvee, villeTrouvee = '') {
   const type = TYPES_VOIE[trouve[0]] || '';
   if (d.type && type && d.type !== type) return false;
   const noms = trouve.slice(type ? 1 : 0).filter((m) => !PETITS_MOTS.has(m));
+  // « Clinique Jules Verne » n'est pas la « Rue Jules Verne » : sans type de voie, tous les mots doivent y être
+  if (!d.type && type && !d.mots.every((m) => /^\d+$/.test(m) || noms.some((n) => memeMot(m, n)))) return false;
   const dernier = noms[noms.length - 1] || trouve[trouve.length - 1];
   return !!dernier && d.tous.some((m) => memeMot(m, dernier));
 }
@@ -114,16 +120,26 @@ async function rueCarteRoutes(adresse) {
 
 /** Adresse → { lat, lon, label, score } (ou null si introuvable). */
 export async function geocoder(adresse) {
-  const r = await geocoderListe(adresse);
-  if (r && !r.autreRue) return r;
   const q = (adresse || '').trim();
-  if (q.length < 5) return r;
+  if (q.length < 5) return null;
+  const cle = 'g:' + q.toLowerCase();
+  if (cache.has(cle) && !cache.get(cle).autreRue) return cache.get(cle);
+  // pas de rue dans le texte : c'est peut-être un lieu (« Gare SNCF, 44000 Nantes »)
+  if (sansRue(q)) {
+    const lieu = await lieuExact(q, json).catch(() => null);
+    if (lieu) { const res = { ...lieu, score: SCORE_LIEU }; cache.set(cle, res); return res; }
+  }
+  const r = await geocoderListe(q);
+  if (r && !r.autreRue) return r;
   try {
     const rue = await rueCarteRoutes(q);
-    if (rue) { cache.set('g:' + q.toLowerCase(), rue); return rue; }
+    if (rue) { cache.set(cle, rue); return rue; }
   } catch { /* carte des routes injoignable : on garde l'alerte « pas la même rue » */ }
   return r;
 }
+
+/** Le texte ne commence pas par un numéro et ne contient pas de type de voie (rue, boulevard…). */
+const sansRue = (q) => { const d = decouper(q); return !/^\d/.test(q) && !d.type && d.mots.length > 0; };
 
 /** Recherche dans la liste officielle des adresses. */
 async function geocoderListe(adresse) {
@@ -160,12 +176,19 @@ async function geocoderListe(adresse) {
 }
 
 /**
- * Propositions d'adresses pendant la frappe (autocomplétion de la Base Adresse Nationale).
- * Renvoie jusqu'à 6 [{ label, lat, lon }] ; les coordonnées sont gardées pour le calcul des km.
+ * Propositions pendant la frappe : lieux connus d'abord (gares, hôpitaux…), puis adresses de la Base Adresse Nationale.
+ * Renvoie jusqu'à 7 [{ label, lat, lon }] ; les coordonnées sont gardées pour le calcul des km.
  */
 export async function suggestions(texte) {
   const q = (texte || '').trim();
-  if (q.length < 4) return [];
+  if (q.length < 3) return [];
+  const [lieux, adresses] = await Promise.all([sansRue(q) ? lieuxProposes(q, json).catch(() => []) : [], adressesProposees(q)]);
+  lieux.forEach((x) => cache.set('g:' + x.label.toLowerCase(), { ...x, score: SCORE_LIEU }));
+  // un lieu reconnu : 3 adresses au plus derrière (souvent des homonymes d'autres villes)
+  return lieux.length ? [...lieux, ...adresses.slice(0, 3)] : adresses;
+}
+
+async function adressesProposees(q) {
   const params = `q=${encodeURIComponent(q)}&limit=6&autocomplete=1&lat=${NANTES.lat}&lon=${NANTES.lon}`;
   const urls = [
     `https://data.geopf.fr/geocodage/search?${params}&index=address`,
