@@ -11,7 +11,7 @@ import { FIREBASE, EMULATEUR, APPCHECK } from './config.js';
 // est attribuée une fois pour toutes à l'espace de son compte. Personne n'est déconnecté, rien n'est déplacé.
 
 /** Espace de cette page : 'superviseur', 'chauffeur', ou '' (page d'accueil). */
-export const ESPACE = document.documentElement.dataset.espace || '';
+export let ESPACE = document.documentElement.dataset.espace || '';
 /** Adresse de la page d'accueil (racine de l'appli), sans paramètre. */
 export const RACINE = new URL('./', document.baseURI).href;
 const ORIGINE = '[DEFAULT]'; // nom que Firebase donne à l'instance d'origine
@@ -20,6 +20,22 @@ const parametre = (k) => new URLSearchParams(location.hash.slice(1)).get(k);
 /** Ouvre la page d'un espace ('' = accueil), en gardant les paramètres de l'adresse. */
 export function allerEspace(espace, ancre = '') {
   location.replace(`${RACINE}${espace ? `${espace}/` : ''}${location.search}${ancre}`);
+}
+/** Depuis l'accueil : passe dans un espace sans recharger la page (sinon Android affiche un trait de chargement
+ *  sous la barre d'état). Le résultat est le même que d'ouvrir l'adresse de l'espace. */
+export async function entrerDansEspace(espace) {
+  const nom = espace === 'superviseur' ? 'Superviseur' : 'Chauffeur';
+  // l'adresse change : les fichiers de l'appli restent cherchés à la racine
+  const base = document.createElement('base'); base.href = RACINE; document.head.prepend(base);
+  history.replaceState(null, '', `${RACINE}${espace}/${location.search}`);
+  document.querySelector('link[rel=manifest]').href = `${RACINE}${espace}/manifest.webmanifest`;
+  document.querySelector('meta[name=apple-mobile-web-app-title]').content = nom;
+  document.title = `${nom} · Relevé de courses`;
+  document.documentElement.dataset.espace = espace;
+  document.querySelector('#bande').textContent = `Espace ${espace}`;
+  ESPACE = espace;
+  delete session.connectes;
+  return reessayable(ouvrirEspace);
 }
 /** Page d'accueil avec le choix de l'espace, même si un seul des deux est connecté. */
 export const changerEspace = () => allerEspace('', '#accueil');
@@ -167,11 +183,15 @@ export async function demarrer() {
   // Un lien reçu ouvre toujours son espace, y compris les anciens liens vers la page d'accueil
   const vise = parametre('c') || parametre('i') ? 'chauffeur' : (parametre('s') ? 'superviseur' : ESPACE);
   if (vise !== ESPACE) { session.role = 'redirection'; allerEspace(vise, location.hash); return session; }
-  try {
+  return reessayable(async () => {
     await attribuerInstances();
-    if (!ESPACE) return await accueil();
-    return await ouvrirEspace();
-  } catch (e) {
+    return ESPACE ? ouvrirEspace() : accueil();
+  });
+}
+
+/** Réseau trop faible pour vérifier le compte : écran « Réessayer », jamais un espace au hasard. */
+async function reessayable(f) {
+  try { return await f(); } catch (e) {
     if (!e.reseau) throw e;
     session.role = 'reessayer';
     return session;
@@ -182,8 +202,7 @@ export async function demarrer() {
 async function accueil() {
   const [superviseur, chauffeur] = await Promise.all([connecteA('superviseur'), connecteA('chauffeur')]);
   if (!!superviseur !== !!chauffeur && location.hash !== '#accueil') {
-    session.role = 'redirection'; allerEspace(superviseur ? 'superviseur' : 'chauffeur');
-    return session;
+    return entrerDansEspace(superviseur ? 'superviseur' : 'chauffeur');
   }
   Object.assign(session, { role: 'accueil', connectes: { superviseur, chauffeur } });
   return session;

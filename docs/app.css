@@ -3,7 +3,8 @@
 html,body{height:100%;overscroll-behavior-y:none}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,system-ui,sans-serif;display:flex;flex-direction:column;-webkit-tap-highlight-color:transparent}
 .top{position:sticky;top:0;z-index:5;background:var(--bg);padding:calc(env(safe-area-inset-top) + 10px) 16px 8px;display:flex;flex-wrap:wrap;align-items:center;gap:0 10px}
-.bande{flex:0 0 calc(100% + 32px);margin:calc(-10px - env(safe-area-inset-top)) -16px 8px;padding:calc(env(safe-area-inset-top) + 5px) 16px 5px;color:#fff;font-weight:700;font-size:14px;text-align:center}
+/* même couleur de barre du téléphone partout (theme-color) : elle changeait en retard et laissait une ligne claire au-dessus du bandeau */
+.bande{flex:0 0 100%;margin-bottom:8px;padding:5px 16px;border-radius:10px;color:#fff;font-weight:700;font-size:14px;text-align:center}
 .bande:empty{display:none}
 [data-espace=superviseur] .bande{background:var(--blue)}[data-espace=chauffeur] .bande{background:#15803d}
 .top h1{font-size:28px;font-weight:800;letter-spacing:-.02em;margin:0;flex:1}

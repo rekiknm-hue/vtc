@@ -8,7 +8,6 @@ for (const [espace, nom] of [['superviseur', 'Superviseur'], ['chauffeur', 'Chau
   test(`page ${espace} identique à l'accueil, hors lignes propres à l'espace`, () => {
     const page = lire(`${espace}/index.html`)
       .replace(` data-espace="${espace}"`, '').replace('<base href="../">\n', '')
-      .replace(/(theme-color" content=")[^"]+/, '$1#f4f5f8')
       .replace(`web-app-title" content="${nom}"`, 'web-app-title" content="Courses"')
       .replace(`<title>${nom} · `, '<title>').replace(`href="${espace}/manifest`, 'href="manifest')
       .replace(`Espace ${espace}</div>`, '</div>');
