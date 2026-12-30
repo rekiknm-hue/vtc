@@ -1,7 +1,7 @@
 // Écrans de l'appli : Courses (liste + ajout par le bouton +), IK, Chauffeurs, Compte ; fiche et détail d'une course.
 import { analyser } from './parse.js';
 import { creneau, fraisApproche, montantChauffeur, kmIk, kmCourseRetenus, kmArrondi, volOiseau } from './calc.js';
-import { geocoder, distanceRoute, suggestions } from './geo.js';
+import { geocoder, distanceRoute, suggestions, SCORE_AUTRE_RUE } from './geo.js';
 import { siretValide, chiffresSiret, formaterImmat, rechercherEntreprises } from './entreprise.js';
 import { importerUber, releve, periodeMois, periodeAnnee, decaler, lignesBareme } from './ik.js';
 import { courses, reglages, enregistrerReglages, nouvelId, session, partage, demarrer, connexion, motDePasseOublie, deconnexion, ouvrirChauffeur, chauffeurs as gestionChauffeurs, ik as donneesIk, oublierLien, creerCompteChauffeur, rattacher, afficherCode, normaliserCode, inviterSuperviseur, supprimerMonCompte, justificatifs, ESPACE, RACINE, allerEspace, entrerDansEspace, changerEspace } from './store.js';
@@ -38,7 +38,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
-const VERSION = '5.6';
+const VERSION = '5.7';
 const SEUIL = 90; // px de glissement pour supprimer
 // Glisser une course : la supprime ; dans la liste des supprimées, la restaure.
 function activerGlissement(liste, restaurer = false) {
@@ -393,7 +393,7 @@ function champsHtml(c, reg) {
   const chauffeurs = estChauffeur() ? [session.nom] : [reg.frere, ...autres.filter((n) => n && n !== reg.frere)];
   if (c.chauffeur && !chauffeurs.includes(c.chauffeur)) chauffeurs.push(c.chauffeur);
   const lbl = (trouve, score) => trouve
-    ? `<div class="lbl${score != null && score < 0.5 ? ' ko' : ''}">Trouvé : ${esc(trouve)}${score != null && score < 0.5 ? ' (peu sûr, vérifie)' : ''}</div>` : '';
+    ? `<div class="lbl${score != null && score < 0.5 ? ' ko' : ''}">Trouvé : ${esc(trouve)}${score === SCORE_AUTRE_RUE ? ' (ce n\'est pas la même rue, vérifie)' : score != null && score < 0.5 ? ' (peu sûr, vérifie)' : ''}</div>` : '';
   return `
     <div class="g2">
       <label class="f${manque('date')}"><span>Date</span><input type="date" name="date" value="${esc(c.date)}"></label>
@@ -447,6 +447,8 @@ function lireChamps(c) {
 const KM_HORS_LISTE = "Adresse hors liste : les km ne peuvent pas être calculés. Saisis-les d'après le compteur ou le GPS, puis confirme.";
 const KM_PEU_SURS = "Adresse reconnue sans certitude : les km calculés sont peut-être faux. Choisis l'adresse dans la liste proposée puis recalcule, ou saisis les km et confirme.";
 const adressePeuSure = (c) => [c.departScore, c.arriveeScore].some((sc) => sc != null && sc < 0.6);
+/** Domicile, centre, course modifiée : demande confirmation si l'adresse trouvée n'est pas sûre. */
+const confirmerAdresse = (trouvees) => confirmer(`Adresse reconnue sans certitude.\n\nTrouvé : ${trouvees.join('\net ')}\n\nSi ce n'est pas le bon endroit, les km seront faux.`, { ok: 'C\'est le bon endroit', annuler: 'Corriger' });
 function fermerKmMain() {
   const bloc = $('#kmMain');
   if (!bloc) return;
@@ -648,6 +650,8 @@ async function ecranDetail() {
         $('#msg').innerHTML = `<div class="alerte erreur">${esc(e.message)}</div>`;
         return;
       }
+      const douteuses = [[essai.departTrouve, essai.departScore], [essai.arriveeTrouvee, essai.arriveeScore]].filter(([, sc]) => sc != null && sc < 0.6).map(([t]) => t);
+      if (douteuses.length && !(await confirmerAdresse(douteuses))) return;
       for (const k of ['kmAller', 'kmCalcules', 'kmRetour', 'kmCentre', 'dansPeriph', 'departTrouve', 'arriveeTrouvee', 'departScore', 'arriveeScore', 'calculeLe']) c[k] = essai[k];
     }
     await sauver(c, nouv);
@@ -1146,6 +1150,7 @@ function ecranCompte() {
         if (adr && (!r.domicile || r.domicile.adresse !== adr || r.domicile.lat == null)) {
           const g = await geocoder(adr);
           if (!g) throw new Error('Adresse du domicile introuvable.');
+          if (g.score < 0.6 && !(await confirmerAdresse([g.label]))) { b.disabled = false; return; }
           r.domicile = { adresse: adr, ...g };
         }
         r.frere = frere;
@@ -1184,6 +1189,7 @@ function ecranCompte() {
       if (cen && (cen !== r.centre.adresse || r.centre.lat == null)) {
         const g = await geocoder(cen);
         if (!g) throw new Error('Point « Nantes centre » introuvable.');
+        if (g.score < 0.6 && !(await confirmerAdresse([g.label]))) { b.disabled = false; return; }
         r.centre = { adresse: cen, ...g };
       }
       r.rayonPeriph = rayon;

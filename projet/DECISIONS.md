@@ -50,3 +50,4 @@
 - Fiche chauffeur : e-mail + téléphone. Récap mensuel PDF par chauffeur partagé via le menu du téléphone (WhatsApp, e-mail), envoi manuel gratuit.
 - Montants chauffeurs affichés comme estimations (≈, mention « susceptible d’être revue ») dans l’appli et le récap.
 - Onglet Compte du chauffeur : nom et société de son superviseur (demande Naïm 28/12, v5.4). Recopiés de la fiche superviseur vers chaque fiche chauffeur (champ `superviseur`) à l'enregistrement et à l'ouverture de l'appli par le superviseur ; ni e-mail, ni adresse, ni SIRET. Règles d'accès inchangées.
+- Rue absente de la liste des adresses IGN (demande Naïm 30/12, v5.7, ex. boulevard de l'Europe à Nantes) : cherchée dans la carte des routes IGN (BD TOPO, gratuit), point au milieu de la rue. Rue trouvée d'un autre nom que la rue demandée : « ce n'est pas la même rue », km à confirmer. Courses déjà enregistrées inchangées.
