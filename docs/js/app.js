@@ -38,7 +38,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
-const VERSION = '5.8';
+const VERSION = '5.9';
 const SEUIL = 90; // px de glissement pour supprimer
 // Glisser une course : la supprime ; dans la liste des supprimées, la restaure.
 function activerGlissement(liste, restaurer = false) {
@@ -110,8 +110,11 @@ function confirmer(message, opts = {}) {
   return feuille({ titre, texte: reste.join('\n\n'), ...opts });
 }
 
-function entete(titre, retour) {
+/** En-tête : un onglet a un grand titre ; un écran ouvert depuis un onglet a en plus `retour` et une ligne `sous` (où l'on est). */
+function entete(titre, retour, sous = '') {
   $('#titre').textContent = titre;
+  $('#sousTitre').textContent = sous;
+  $('.top').classList.toggle('sous', !!retour);
   $('#retour').hidden = !retour;
   $('#retour').onclick = retour || null;
   document.querySelectorAll('.tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.onglet === etat.onglet)));
@@ -192,6 +195,15 @@ async function calculerTrajets(c, reg) {
 
 // ---------- Liste des courses ----------
 
+/** État d'une course en pastilles (liste et détail). */
+function pastilles(c, d) {
+  const pill = c.supprimee ? '<span class="pill p-ann">supprimée</span>' : c.statut === 'annulee' ? '<span class="pill p-ann">annulée</span>'
+    : c.dpr ? '<span class="pill p-dpr">DPR</span>'
+      : c.statut === 'confirmee' ? '<span class="pill p-ok">confirmée</span>' : '<span class="pill p-todo">à confirmer</span>';
+  return pill + (forfaitEnAttente(c) ? ' <span class="pill p-forf">forfait à valider</span>' : forfaitValide(c) ? ' <span class="pill p-forf">forfait</span>' : '')
+    + (d.montantPeages ? ` <span class="pill p-dpr">péages ${eur(d.montantPeages)}</span>` : '');
+}
+
 async function ecranCourses() {
   entete('Courses');
   try { sessionStorage.setItem(`moisAffiche${ESPACE}`, etat.mois); } catch { /* navigation privée */ }
@@ -258,15 +270,10 @@ async function ecranCourses() {
         html += `<div class="jour">${esc(lib)}</div>`;
       }
       const d = deriver(c, reg);
-      const pill = c.supprimee ? '<span class="pill p-ann">supprimée</span>' : c.statut === 'annulee' ? '<span class="pill p-ann">annulée</span>'
-        : c.dpr ? '<span class="pill p-dpr">DPR</span>'
-          : c.statut === 'confirmee' ? '<span class="pill p-ok">confirmée</span>' : '<span class="pill p-todo">à confirmer</span>';
-      const extra = (forfaitEnAttente(c) ? ' <span class="pill p-forf">forfait à valider</span>' : forfaitValide(c) ? ' <span class="pill p-forf">forfait</span>' : '')
-        + (d.montantPeages ? ` <span class="pill p-dpr">péages ${eur(d.montantPeages)}</span>` : '');
       html += `<button class="it" data-detail="${esc(c.id)}">
         <div class="h">${esc(c.heure || '--:--')}</div>
         <div class="grow"><div class="tr">${esc(lieuCourt(c.depart, c.arrivee))} → ${esc(lieuCourt(c.arrivee, c.depart))}</div>
-          <div class="xs">${esc(c.chauffeur || reg.frere)} · ${esc(c.ref || 'sans n°')} ${pill}${extra}</div></div>
+          <div class="xs">${esc(c.chauffeur || reg.frere)} · ${esc(c.ref || 'sans n°')} ${pastilles(c, d)}</div></div>
         <div class="right"><div class="amt">≈ ${eur(d.montant)}</div><div class="xs">${km(d.kmCourseRetenus)}</div></div>
       </button>`;
     }
@@ -285,6 +292,8 @@ async function ecranCourses() {
   if ($('#sortirSuppr')) $('#sortirSuppr').onclick = () => { etat.voirSupprimees = false; rendre(); };
   if ($('#voirSuppr')) $('#voirSuppr').onclick = () => { etat.voirSupprimees = !etat.voirSupprimees; rendre(); };
   if (!estChauffeur()) activerGlissement(mois, !!etat.voirSupprimees);
+  // retour d'une course : la liste reprend là où on l'avait laissée
+  if (etat.remettre) { window.scrollTo(0, etat.remettre); etat.remettre = 0; }
 }
 
 /** Ville du domicile du superviseur (pour « Fait à »). */
@@ -336,7 +345,7 @@ function menuAjout() {
 function fermerMenu() { const m = $('#menuAjout'); if (m) m.remove(); }
 
 function ecranAjouter() {
-  entete('Nouvelle course', () => aller('courses', { fichier: null }));
+  entete('Nouvelle course', () => aller('courses', { fichier: null }), 'Courses');
   $('#action').innerHTML = '';
   const fichier = etat.fichier; etat.fichier = null;
   vue.innerHTML = `
@@ -460,7 +469,7 @@ function fermerKmMain() {
 async function ecranFiche() {
   const c = etat.brouillon;
   const reg = reglages();
-  entete('Vérifier la course', () => aller('courses', { brouillon: null }));
+  entete('Vérifier la course', () => aller('courses', { brouillon: null }), 'Nouvelle course');
   $('#action').innerHTML = '';
   const nbManq = (c._manquants || []).length;
   vue.innerHTML = `
@@ -574,11 +583,14 @@ async function ecranDetail() {
   const c = await courses.lire(etat.idDetail);
   if (n !== rendu) return; // l'utilisateur a changé d'écran entre-temps
   if (!c) return aller('courses');
-  entete('Course', () => { etat.onglet = 'courses'; aller('courses'); });
+  const jour = c.date ? new Date(c.date + 'T12:00').toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' }) : 'sans date';
+  entete(`Course · ${jour}`, () => { etat.onglet = 'courses'; aller('courses', { remettre: etat.defil }); },
+    [c.heure, estChauffeur() ? '' : c.chauffeur || reg.frere, c.ref].filter(Boolean).join(' · '));
   $('#action').innerHTML = '';
   const kmDefaut = kmArrondi(c.kmConfirmes != null && c.kmConfirmes !== '' ? c.kmConfirmes : (c.kmCalcules ?? 0));
   vue.innerHTML = `
     ${c.statut === 'annulee' ? '<div class="alerte">Course annulée : elle reste dans l\'historique mais ne compte plus.</div>' : ''}
+    <div class="card"><div class="trajet"><i></i><span>${esc(c.depart || 'Départ à compléter')}</span><i class="fil"></i><span></span><i class="fin"></i><span>${esc(c.arrivee || 'Arrivée à compléter')}</span></div>${pastilles(c, deriver(c, reg))}</div>
     <div class="card"><h2>Confirmer après la course</h2>
       <div class="seg"><button data-dpr="0" aria-pressed="${!c.dpr}">Course faite</button><button data-dpr="1" aria-pressed="${!!c.dpr}">DPR (client absent)</button></div>
       <div id="zoneKm" ${c.dpr ? 'hidden' : ''}>
@@ -1079,7 +1091,7 @@ function ecranCompte() {
   entete(PAGES[sec], async () => {
     if (modifie && !(await confirmer('Quitter sans enregistrer ?\n\nTes modifications seront perdues.', { ok: 'Quitter', annuler: 'Rester' }))) return;
     etat.sousCompte = ''; rendre();
-  });
+  }, 'Compte');
   const enreg = '<div id="msg"></div><button class="btn" id="enreg">Enregistrer</button>';
   const erreur = (m) => { $('#msg').innerHTML = `<div class="alerte erreur">${esc(m)}</div>`; };
   const fini = (r) => { enregistrerReglages(r); toast('Enregistré.'); etat.sousCompte = ''; rendre(); };
@@ -1346,7 +1358,7 @@ vue.addEventListener('click', (e) => {
   const t = e.target.closest('[data-detail],[data-aller],[data-mois],[data-export]');
   if (!t) return;
   if (t.dataset.glisse) return;
-  if (t.dataset.detail) aller('detail', { idDetail: t.dataset.detail });
+  if (t.dataset.detail) aller('detail', { idDetail: t.dataset.detail, defil: window.scrollY });
   else if (t.dataset.aller) { etat.onglet = t.dataset.aller; aller(t.dataset.aller); }
   else if (t.dataset.mois) {
     const [a, m] = etat.mois.split('-').map(Number);
@@ -1360,7 +1372,7 @@ vue.addEventListener('click', (e) => {
 function ecranFicheChauffeur() {
   const ch = gestionChauffeurs.liste().find((x) => x.acces === etat.acces);
   if (!ch) return aller('chauffeurs');
-  entete('Fiche chauffeur', () => aller('chauffeurs'));
+  entete(ch.nom, () => aller('chauffeurs'), 'Fiche chauffeur');
   $('#action').innerHTML = '';
   const v = ch.vehicule || {}, so = ch.societe || {};
   const verif = ch.siretVerif;
@@ -1892,7 +1904,7 @@ function ecranAccueil() {
 }
 
 function ecranAncienLien() {
-  entete('Ancien lien', () => { etat.accueil = ''; rendre(); });
+  entete('Ancien lien', () => { etat.accueil = ''; rendre(); }, 'Accueil');
   vue.innerHTML = `<div class="card"><h2>Ancien lien chauffeur</h2><div class="sm" style="margin-bottom:8px">Ouvre le lien reçu par message, ou colle-le ici.</div>
     <input id="lienColle" placeholder="https://…#c=…" autocomplete="off" spellcheck="false">
     <button class="btn" id="goLien" style="margin-top:10px">Continuer</button></div>`;
@@ -1918,7 +1930,7 @@ function ecranConnexion() {
   document.querySelector('.tabs').hidden = true;
   const sup = ESPACE === 'superviseur';
   const nouveau = etat.nouveauCompte ?? !!(sup ? session.invitationSup : session.invitation);
-  entete(nouveau ? 'Mon compte' : 'Connexion', changerEspace);
+  entete(nouveau ? 'Mon compte' : 'Connexion', changerEspace, `Espace ${ESPACE}`);
   const titre = sup ? (nouveau ? 'Créer mon espace superviseur' : 'Connexion superviseur') : (nouveau ? 'Créer mon compte chauffeur' : 'Connexion chauffeur');
   vue.innerHTML = `<div class="card bord-${sup ? 'sup' : 'ch'}"><h2>${titre}</h2>
     ${sup && nouveau ? `<div class="sm" style="margin-bottom:8px">L'ouverture d'un espace superviseur se fait sur invitation d'un superviseur existant.</div>
@@ -1958,7 +1970,7 @@ function ecranConnexion() {
 /** Compte chauffeur sans fiche (code faux à la création, accès réinitialisé…) : saisir un code d'invitation. */
 function ecranRattacher() {
   document.querySelector('.tabs').hidden = true;
-  entete('Chauffeur');
+  entete('Invitation');
   vue.innerHTML = `<div class="card bord-ch"><h2>Code d'invitation</h2>
     <div class="sm" style="margin-bottom:10px">${session.desactive ? 'Ton accès a été désactivé par ton superviseur. Demande-lui une nouvelle invitation.' : 'Ton compte n\'est relié à aucun superviseur (accès réinitialisé ou code non validé). Saisis le code d\'invitation qu\'il t\'a envoyé.'}</div>
     <input id="codeInv" value="${esc(afficherCode(session.invitation || ''))}" autocapitalize="characters" autocomplete="off" placeholder="ABCD-1234" style="font-size:22px;letter-spacing:.12em;text-align:center">
@@ -1976,7 +1988,7 @@ function ecranRattacher() {
 
 function ecranCode() {
   document.querySelector('.tabs').hidden = true;
-  entete('Accès chauffeur');
+  entete('Accès');
   vue.innerHTML = `<div class="card"><h2>Code d'accès</h2>
     <div class="sm" style="margin-bottom:10px">Saisis le code reçu avec ton lien.</div>
     <input id="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" style="font-size:28px;text-align:center;letter-spacing:.3em">

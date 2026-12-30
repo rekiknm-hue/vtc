@@ -32,7 +32,7 @@ export async function entrerDansEspace(espace) {
   document.querySelector('meta[name=apple-mobile-web-app-title]').content = nom;
   document.title = `${nom} · Relevé de courses`;
   document.documentElement.dataset.espace = espace;
-  document.querySelector('#bande').textContent = `Espace ${espace}`;
+  document.querySelector('#bande').textContent = nom;
   ESPACE = espace;
   delete session.connectes;
   return reessayable(ouvrirEspace);

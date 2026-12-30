@@ -10,7 +10,7 @@ for (const [espace, nom] of [['superviseur', 'Superviseur'], ['chauffeur', 'Chau
       .replace(` data-espace="${espace}"`, '').replace('<base href="../">\n', '')
       .replace(`web-app-title" content="${nom}"`, 'web-app-title" content="Courses"')
       .replace(`<title>${nom} · `, '<title>').replace(`href="${espace}/manifest`, 'href="manifest')
-      .replace(`Espace ${espace}</div>`, '</div>');
+      .replace(`id="bande">${nom}</div>`, 'id="bande"></div>');
     assert.equal(page, lire('index.html'));
   });
 }
