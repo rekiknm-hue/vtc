@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { memeRue, geocoder, SCORE_AUTRE_RUE } from '../docs/js/geo.js';
+import { lieuxProposes, lieuExact } from '../docs/js/lieux.js';
 
 test('même rue : abréviations, titres, erreurs de lecture', () => {
   for (const [a, r, v] of [
@@ -52,4 +53,31 @@ test('rue introuvable partout, ou carte des routes en panne : alerte', async () 
   assert.equal((await geocoder('1 Boulevard Imaginaire, 44000 Nantes')).score, SCORE_AUTRE_RUE);
   simuler(new Error('panne'));
   assert.equal((await geocoder('2 Boulevard Imaginaire, 44000 Nantes')).score, SCORE_AUTRE_RUE);
+});
+
+test('un lieu n\'est pas la rue du même nom', () => {
+  assert.equal(memeRue('Clinique Jules Verne, 44300 Nantes', 'Rue Jules Verne', 'Nantes'), false);
+  assert.equal(memeRue('Jules Verne, 44300 Nantes', 'Rue Jules Verne', 'Nantes'), true);
+});
+
+// ---------- Lieux ----------
+const poi = (toponym, category, lon, lat, city = 'Nantes', postcode = ['44000', '44300']) => ({ geometry: { coordinates: [lon, lat] }, properties: { toponym, category: [category], city: [city], postcode } });
+const liste = (...f) => async () => ({ features: f });
+const IGN = liste(
+  poi('Gare de Nantes', 'gare voyageurs et fret', -1.541651, 47.217708), poi('Gare de Chantenay', 'gare voyageurs et fret', -1.594362, 47.197214),
+  poi('Gare Sncf', 'station de tramway', -1.5426, 47.2178), poi('Parking Gare Sud', 'parking', -1.54, 47.216), poi('Équipement de transport', 'gare routière', -1.54018, 47.2158),
+  poi('Gare Routière de Nantes', 'gare routière', -1.552572, 47.212799), poi('Clinique Jules Verne', 'hôpital', -1.519898, 47.248856));
+
+test('lieux proposés : ni parking, ni tram, ni doublon de la gare', async () => {
+  assert.deepEqual((await lieuxProposes('gare sncf nantes', IGN)).map((x) => x.label),
+    ['Gare de Nantes (accès nord), 44000 Nantes', 'Gare de Nantes (accès sud), 44000 Nantes', 'Gare routière de Nantes, 44000 Nantes', 'Gare de Chantenay, 44000 Nantes']);
+  assert.ok((await lieuxProposes('CHU', IGN)).some((x) => x.label.startsWith('CHU Hôtel-Dieu')));
+  assert.equal((await lieuxProposes('aérop', async () => { throw new Error('panne'); })).length, 1); // IGN en panne : liste intégrée
+});
+
+test('lieu exact : reconnu, ou rien si ambigu', async () => {
+  assert.match((await lieuExact('Gare SNCF, 44000 Nantes', IGN)).label, /^Gare de Nantes/);
+  assert.equal((await lieuExact('Gare de Nantes (accès sud), 44000 Nantes', IGN)).lat, 47.21623);
+  assert.equal((await lieuExact('Clinique Jules Verne, 44300 Nantes', IGN)).lat, 47.248856);
+  for (const t of ['CHU, 44000 Nantes', 'Jules Verne, 44300 Nantes', 'Clinique Inconnue, 44000 Nantes', '44000 Nantes']) assert.equal(await lieuExact(t, IGN), null, t);
 });

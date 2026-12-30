@@ -38,7 +38,7 @@ function toastAnnuler(msg, annuler) {
 }
 
 /** Glisser une course vers la gauche ou la droite dans la liste = la supprimer (annulable 5 s). */
-const VERSION = '5.7';
+const VERSION = '5.8';
 const SEUIL = 90; // px de glissement pour supprimer
 // Glisser une course : la supprime ; dans la liste des supprimées, la restaure.
 function activerGlissement(liste, restaurer = false) {
@@ -399,9 +399,9 @@ function champsHtml(c, reg) {
       <label class="f${manque('date')}"><span>Date</span><input type="date" name="date" value="${esc(c.date)}"></label>
       <label class="f${manque('heure')}"><span>Heure de prise en charge</span><input type="time" name="heure" value="${esc(c.heure)}"></label>
     </div>
-    <label class="f${manque('depart')}"><span>Départ (prise en charge)</span><input name="depart" value="${esc(c.depart)}" autocomplete="off" data-adresse placeholder="Tape l’adresse, puis choisis"></label>
+    <label class="f${manque('depart')}"><span>Départ (prise en charge)</span><input name="depart" value="${esc(c.depart)}" autocomplete="off" data-adresse placeholder="Adresse ou lieu (gare, hôpital…)"></label>
     ${lbl(c.departTrouve, c.departScore)}
-    <label class="f${manque('arrivee')}"><span>Arrivée (dépose)</span><input name="arrivee" value="${esc(c.arrivee)}" autocomplete="off" data-adresse placeholder="Tape l’adresse, puis choisis"></label>
+    <label class="f${manque('arrivee')}"><span>Arrivée (dépose)</span><input name="arrivee" value="${esc(c.arrivee)}" autocomplete="off" data-adresse placeholder="Adresse ou lieu (gare, hôpital…)"></label>
     ${lbl(c.arriveeTrouvee, c.arriveeScore)}
     <div class="g2">
       <label class="f"><span>N° de dossier</span><input name="ref" value="${esc(c.ref)}" autocapitalize="characters"></label>
@@ -1318,11 +1318,11 @@ vue.addEventListener('input', (e) => {
   const ok = input.closest('label')?.querySelector('.adr-ok'); if (ok) ok.remove();
   clearTimeout(minuteurAdresse);
   const l = listeAdresses(input);
-  if (input.value.trim().length < 4) { l.hidden = true; return; }
+  if (input.value.trim().length < 3) { l.hidden = true; return; }
   minuteurAdresse = setTimeout(async () => {
     const res = await suggestions(input.value).catch(() => []);
     if (document.activeElement !== input) return;
-    if (!res.length) { l.innerHTML = '<div class="xs" style="padding:10px 12px">Aucune adresse trouvée : vérifie le numéro, la rue et la ville.</div>'; l.hidden = false; return; }
+    if (!res.length) { l.innerHTML = '<div class="xs" style="padding:10px 12px">Rien trouvé : vérifie le numéro, la rue et la ville, ou le nom du lieu.</div>'; l.hidden = false; return; }
     l.innerHTML = res.map((a, i) => `<button type="button" class="ent" data-adr="${i}">${esc(a.label)}</button>`).join('');
     l.hidden = false;
     l.querySelectorAll('[data-adr]').forEach((b) => b.addEventListener('pointerdown', (ev) => {
